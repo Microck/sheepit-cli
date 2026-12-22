@@ -6,9 +6,9 @@
 
 /*
  * Palette, sampled from the sheepit-cli logo:
- *   coral  #e06d58  the sheep's face
- *   cream  #fff8f1  the wool
- *   ink    #2b2726  the outline and the wordmark
+ *   coral  #e06d58  the sheep's head
+ *   white  #ffffff  the wool and the lettering, on dark
+ *   ink    #222222  the wool and the lettering, on light
  * Coral text is too light on white (3.3:1), so light mode uses a darker coral
  * for links and buttons. Dark mode uses a lighter one with ink text on it.
  */

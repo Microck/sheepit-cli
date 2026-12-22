@@ -12,17 +12,17 @@ export const baseOptions: BaseLayoutProps = {
         <img
           src="/sheepit-cli-logo-light.svg"
           alt="sheepit-cli"
-          width={1537}
-          height={326}
-          className="h-8 w-auto dark:hidden"
+          width={1270}
+          height={261}
+          className="h-7 w-auto dark:hidden"
         />
         <img
           src="/sheepit-cli-logo-dark.svg"
           alt=""
           aria-hidden="true"
-          width={1537}
-          height={326}
-          className="hidden h-8 w-auto dark:block"
+          width={1270}
+          height={261}
+          className="hidden h-7 w-auto dark:block"
         />
       </span>
     ),

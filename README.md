@@ -97,7 +97,7 @@ python3 docs-site/scripts/gen-reference.py   # after changing a command or flag
 
 ## disclaimer
 
-this project is not affiliated with SheepIt. earning uses their official client. everything else uses the api behind their website, so a change there can break it.
+this project is not affiliated with SheepIt. the SheepIt name and logo belong to them. earning uses their official client. everything else uses the api behind their website, so a change there can break it.
 
 ## license
 
