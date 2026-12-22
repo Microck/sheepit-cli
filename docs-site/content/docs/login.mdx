@@ -1,0 +1,86 @@
+---
+title: Log in
+description: Save a render key to earn points, and a website login to spend them.
+---
+
+SheepIt has two separate credentials. You can set up one of them or both.
+
+| Credential | Needed for | Where it is kept |
+| --- | --- | --- |
+| Render key | `sheepit earn` | `~/.sheepit/client.conf`, readable by you only |
+| Website login | `submit`, `status`, `download`, `delete` | [Galleton](https://github.com/Microck/galleton), encrypted |
+
+## Save a render key
+
+1. On the SheepIt website, open your account page, then **edit profile**, then **Render keys**.
+2. Copy a key.
+3. Run `sheepit login` and leave the password empty.
+
+```bash
+sheepit login YOUR_LOGIN
+```
+
+The farm checks the key when you start earning.
+
+## Set up the website login
+
+SheepIt ends a website login after 7 days without a renewal. Galleton is a small background service that renews it every day, so you log in once.
+
+Your password is sent to SheepIt once and is not saved.
+
+### Install Galleton
+
+You need [Go](https://go.dev/doc/install) to build it.
+
+```bash
+mkdir -p ~/.sheepit/bin && chmod 700 ~/.sheepit
+GOBIN=~/.sheepit/bin go install github.com/Microck/galleton/cmd/galleton@latest
+cp "$(npm root -g)/sheepit-cli/galleton.json" ~/.sheepit/
+~/.sheepit/bin/galleton init --dir ~/.sheepit/galleton
+```
+
+### Start it
+
+<Tabs items={['macOS', 'Linux']}>
+<Tab value="macOS">
+
+```bash
+mkdir -p ~/Library/LaunchAgents
+cp "$(npm root -g)/sheepit-cli/sheepit-galleton.plist" ~/Library/LaunchAgents/
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/sheepit-galleton.plist
+```
+
+</Tab>
+<Tab value="Linux">
+
+```bash
+mkdir -p ~/.config/systemd/user
+cp "$(npm root -g)/sheepit-cli/sheepit-galleton.service" ~/.config/systemd/user/
+systemctl --user enable --now sheepit-galleton
+```
+
+To keep it running while you are logged out, run `loginctl enable-linger`.
+
+</Tab>
+</Tabs>
+
+If you installed without npm, download `galleton.json` and the service file from the [repository](https://github.com/Microck/sheepit-cli) instead of copying them.
+
+### Log in
+
+```bash
+sheepit login YOUR_LOGIN
+sheepit status
+```
+
+`login` asks for the website password and the render key. Leave either one empty to skip it. `status` then prints your points and projects.
+
+You need to log in again if you change your SheepIt password, or if Galleton does not run for 7 days in a row.
+
+## Log in from a script
+
+Without a terminal, read each value from a file. This keeps it out of your shell history and the process list.
+
+```bash
+sheepit login YOUR_LOGIN --password-file password.txt --key-file render-key.txt
+```

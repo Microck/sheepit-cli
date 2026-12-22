@@ -1,0 +1,41 @@
+---
+title: Use one login on several machines
+description: Let a laptop use the website login that an always-on machine keeps.
+---
+
+Galleton must run at least once every 7 days to keep the login alive. If you have an always-on Linux machine, keep the login there and let your other machines borrow it over SSH.
+
+The SSH key below can only ask for that login. It cannot open a shell or run another command.
+
+## Set it up
+
+First, [set up the website login](/docs/login#set-up-the-website-login) on the always-on machine. Then, on the machine that borrows it:
+
+```bash
+mkdir -p ~/.sheepit && chmod 700 ~/.sheepit
+ssh-keygen -t ed25519 -N "" -f ~/.sheepit/login-key
+echo "user@always-on-host" > ~/.sheepit/login-host
+```
+
+On the always-on machine, find the full path of the command with `which sheepit`. Then add one line to `~/.ssh/authorized_keys`, with that path and the contents of `login-key.pub`:
+
+```text title="~/.ssh/authorized_keys"
+restrict,command="/usr/local/bin/sheepit _login" ssh-ed25519 AAAA...
+```
+
+SSH runs that command without your shell profile. If it cannot find `python3`, use a `sheepit` and a `python3` from system folders.
+
+Connect once from the borrowing machine to accept the host key:
+
+```bash
+ssh -F none -i ~/.sheepit/login-key user@always-on-host > /dev/null
+sheepit status
+```
+
+The output of that `ssh` command is your login, so send it to `/dev/null` as shown.
+
+## Limits
+
+- `sheepit login` with a password is refused on the borrowing machine. Log in on the always-on machine.
+- Render keys are not shared. To earn on a machine, save a render key there.
+- Anyone who copies `login-key` can use your SheepIt website login. To revoke it, delete the line from `authorized_keys` and change your SheepIt password.

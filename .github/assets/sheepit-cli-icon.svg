@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-6 26 216 216" role="img" aria-label="sheepit-cli">
+<g stroke="#2b2726" stroke-width="16" stroke-linejoin="round" stroke-linecap="round">
+<path fill="#e06d58" d="M62 128C40 108 14 110 8 124C4 142 32 158 62 152Z"/>
+<path fill="#e06d58" d="M142 128C164 108 190 110 196 124C200 142 172 158 142 152Z"/>
+<path fill="#e06d58" d="M102 84C142 84 156 112 154 148C152 192 136 232 102 232C68 232 52 192 50 148C48 112 62 84 102 84Z"/>
+</g>
+<g fill="#2b2726"><circle cx="72" cy="88" r="29"/><circle cx="102" cy="74" r="33"/><circle cx="133" cy="88" r="29"/></g>
+<g fill="#fff8f1"><circle cx="72" cy="88" r="14"/><circle cx="102" cy="74" r="18"/><circle cx="133" cy="88" r="14"/><path d="M72 80H133V102H72Z"/></g>
+<g fill="#fff" stroke="#2b2726" stroke-width="7"><circle cx="80" cy="142" r="19"/><circle cx="124" cy="142" r="19"/></g>
+<g fill="#2b2726"><circle cx="85" cy="145" r="8"/><circle cx="119" cy="145" r="8"/><circle cx="93" cy="187" r="4.5"/><circle cx="111" cy="187" r="4.5"/></g>
+<path d="M88 203C94 212 110 212 116 203" fill="none" stroke="#2b2726" stroke-width="7" stroke-linecap="round"/>
+</svg>

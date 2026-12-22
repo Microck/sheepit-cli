@@ -1,0 +1,38 @@
+---
+title: Install
+description: Get the sheepit command on macOS or Linux.
+---
+
+`sheepit` needs Python 3.9 or later. It has no other dependencies.
+
+On a Mac, `xcode-select --install` provides Python.
+
+## Install with npm
+
+```bash
+npm install -g sheepit-cli
+sheepit --version
+```
+
+The package is `sheepit-cli`. The command is `sheepit`.
+
+## Install from GitHub
+
+The whole CLI is one file, so you can also download it without npm.
+
+```bash
+mkdir -p ~/.local/bin
+curl -fsSL https://raw.githubusercontent.com/Microck/sheepit-cli/main/sheepit -o ~/.local/bin/sheepit
+chmod +x ~/.local/bin/sheepit
+sheepit --version
+```
+
+If your shell cannot find `sheepit`, add `~/.local/bin` to your `PATH`.
+
+## Files it creates
+
+Everything is in `~/.sheepit`. The first `sheepit earn start` downloads the SheepIt client and a private copy of Java there. That folder also holds the client's cache, which can grow past 1 GB.
+
+To remove everything, run `sheepit earn stop`, uninstall the package, and delete `~/.sheepit`.
+
+Next, [log in](/docs/login).

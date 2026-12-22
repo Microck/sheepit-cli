@@ -1,0 +1,68 @@
+---
+title: Earn points
+description: Render other people's frames on your Mac, now or overnight.
+---
+
+Earning needs an Apple Silicon Mac and a [render key](/docs/login#save-a-render-key).
+
+## Earn now
+
+```bash
+sheepit earn start
+```
+
+Rendering continues in the background after you close the terminal. The first start also downloads the client and Java.
+
+```bash
+sheepit earn status
+```
+
+```text title="Output"
+Earning.
+6 frames rendered, 1,543 points
+```
+
+The last line of the output shows what the client is doing.
+
+```bash
+sheepit earn stop
+```
+
+`stop` waits up to 20 minutes for the current frame, because a dropped frame earns nothing. To drop it at once, add `--now`.
+
+## Earn overnight
+
+```bash
+sheepit earn night 23:30 08:00
+```
+
+This command covers one night:
+
+1. At the start time, it closes the heavy apps that are open.
+2. It earns until the end time.
+3. It lets the current frame finish, for up to 20 minutes.
+4. It reopens the apps that it closed.
+
+By default it closes Notion, Discord, Spotify, and Slack. To choose other apps, name them as they appear in the menu bar:
+
+```bash
+sheepit earn night 23:30 08:00 --apps "Figma,Slack"
+```
+
+To close nothing, use `--apps ""`.
+
+Apps get a normal quit request. If an app refuses, for example because of unsaved work, it stays open.
+
+Keep the Mac plugged in with the lid open. `sheepit` prevents idle sleep while it runs, but a closed lid can still put the Mac to sleep.
+
+## Limit the memory
+
+A render may use up to 8 GB. To change that, use `--memory`:
+
+```bash
+sheepit earn start --memory 12G
+```
+
+## Share the Mac with your own Blender
+
+If your own Blender is running when earning is due to start, `sheepit` waits until Blender closes. It does not pause for a Blender that you open later.

@@ -1,0 +1,60 @@
+---
+title: Troubleshooting
+description: What each error means and how to fix it.
+---
+
+## Website login
+
+### "not logged in to the website"
+
+Galleton has no login, or SheepIt no longer accepts it. Run `sheepit login`.
+
+### "Galleton is not set up on this machine"
+
+The website commands need Galleton. [Set it up](/docs/login#set-up-the-website-login), or [borrow the login](/docs/other-machines) of a machine that has it.
+
+### "Galleton is not running"
+
+Restart the service.
+
+```bash tab="macOS"
+launchctl kickstart -k gui/$(id -u)/local.sheepit-galleton
+```
+
+```bash tab="Linux"
+systemctl --user restart sheepit-galleton
+```
+
+### "could not get the login from" a host
+
+The SSH connection to the other machine failed. The rest of the message is the SSH error. Check that the machine is on and that you accepted its host key, as described in [Use one login on several machines](/docs/other-machines).
+
+## Submitting a project
+
+### "the farm wants 10 frames rendered for others first"
+
+SheepIt requires this once per account. Run `sheepit earn start` and check the count with `sheepit status`.
+
+### "files the scene needs are not in the upload"
+
+Pack the textures into the .blend, or submit a .zip of the project folder. If the scene does not need the listed files, add `--allow-missing`.
+
+### "choose one of the .blend files with --blend"
+
+The .zip holds several scenes. Pass one of the listed paths:
+
+```bash
+sheepit submit film.zip --blend shots/opening.blend
+```
+
+## Earning
+
+### Earning runs but no frames arrive
+
+`sheepit earn status` shows the client's last message. The farm may have no work that fits your Mac at that moment. The full output of the client is in `~/.sheepit/earn.log`.
+
+If the client rejects your login, save the render key again with `sheepit login`.
+
+### A frame does not finish
+
+At a stop or at the end of a night, a frame that takes longer than 20 minutes is dropped. If the Mac is short on memory, close more apps or use a lower `--memory` value.

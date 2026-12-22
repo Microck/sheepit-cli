@@ -1,0 +1,16 @@
+{
+  "title": "sheepit-cli",
+  "pages": [
+    "index",
+    "---Getting started---",
+    "install",
+    "login",
+    "---Using it---",
+    "earn",
+    "render",
+    "other-machines",
+    "---Reference---",
+    "commands",
+    "troubleshooting"
+  ]
+}

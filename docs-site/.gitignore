@@ -1,0 +1,8 @@
+# next-env.d.ts stays: tsconfig.json refers to it.
+node_modules/
+.next/
+.source/
+out/
+# Copied from .github/assets on every build.
+public/sheepit-cli-logo-*.svg
+*.tsbuildinfo

@@ -1,0 +1,62 @@
+---
+title: Render your own films
+description: Submit a Blender project, follow it, and download the frames.
+---
+
+You need the [website login](/docs/login#set-up-the-website-login). SheepIt also requires 10 frames rendered for others before your first project.
+
+<Callout type="warn" title="Your file goes to other people's computers">
+  The farm sends your .blend to the machines that render it. SheepIt may also show thumbnails of your project publicly, depending on your account.
+</Callout>
+
+## Prepare the file
+
+Pack the textures into the .blend with **File > External Data > Pack Resources**. If the project has several files, zip its folder and submit the .zip.
+
+SheepIt accepts up to 2 GB and 3,000 frames per project. Each frame must render in under 20 minutes on the farm's reference machine.
+
+## Submit it
+
+```bash
+sheepit submit film.blend --frames 1-250
+```
+
+```text title="Output"
+Project 1234567 submitted: frames 1-250.
+Get the frames with: sheepit download 1234567
+```
+
+Without `--frames`, `sheepit` uses the range saved in the file. The option accepts these forms:
+
+| Value | Renders |
+| --- | --- |
+| `5` | frame 5 |
+| `1-250` | frames 1 to 250 |
+| `1-250:2` | every second frame from 1 to 250 |
+
+A single frame is split into parts when the scene allows it, so several machines can share it.
+
+Projects render on GPUs. To use CPUs, add `--cpu`.
+
+## Follow it
+
+```bash
+sheepit status            # your points and all your projects
+sheepit status 1234567    # one project
+```
+
+## Download the frames
+
+```bash
+sheepit download 1234567 frames
+```
+
+The command waits until the project is done, then saves the frames in the folder `frames`. Without a folder name, it uses the project's name. You can stop it with Ctrl+C and run it again later.
+
+## Delete the project
+
+Download the frames first. This removes the project and its frames from the farm.
+
+```bash
+sheepit delete 1234567
+```
