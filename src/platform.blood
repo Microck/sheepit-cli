@@ -1,0 +1,250 @@
+/// Everything that differs between macOS, Linux and Windows.
+namespace sheepit
+
+/// Runs a program to its end with nothing on its input, and keeps what it said.
+fn capture(program: str, args: Vec<str>, seconds: u64 = 120) -> std.sys.Output needs { std.sys.Process } fails { Failure, std.sys.IoError } {
+    let command = std.sys.command(program)
+    command.args = args.clone()
+    let child = try {
+        std.sys.spawn_io(command, std.sys.SpawnOptions {
+            stdin: .Null, stdout: .Capture, stderr: .Capture, own_group: false, reset_sigpipe: true,
+        })?
+    } catch {
+        std.sys.IoError { kind, .. } => fail Failure { text: "could not run $program: $kind" },
+    }
+    child.close()?
+}
+
+/// Starts a program that outlives this one, and returns its process id.
+fn launch(program: str, args: Vec<str>, output: std.sys.Stream = .Null) -> u32 needs { std.sys.Process } fails { Failure, std.sys.IoError } {
+    let command = std.sys.command(program)
+    command.args = args.clone()
+    let child = std.sys.spawn_io(command, std.sys.SpawnOptions {
+        stdin: .Null, stdout: output.clone(), stderr: output.clone(), own_group: false, reset_sigpipe: true, detached: true,
+    })?
+    match std.sys.IoChild.detach(move child) {
+        .Ok(pid) => pid,
+        .Err(std.sys.IoDetachError { child, .. }) => {
+            std.sys.IoChild.abort(move child)
+            fail Failure { text: "could not leave $program running" }
+        },
+    }
+}
+
+/// A program that Windows itself ships. Others of the same name, such as the tar of Git, may
+/// come first in PATH and behave differently.
+fn windows_program(name: str) -> str needs { std.sys.Env } {
+    "${std.sys.Env.var("SystemRoot") ?? "C:\\Windows"}\\System32\\$name"
+}
+
+const POWERSHELL: str = "WindowsPowerShell\\v1.0\\powershell.exe"
+
+fn powershell(script: str, value: str = "") -> str needs { std.sys.Env, std.sys.Process } fails { Failure, std.sys.IoError } {
+    // A value goes in as a quoted literal, where '' is the only escape.
+    let command = "$$value = '${value.replace("'", "''")}'\n[Console]::OutputEncoding = [Text.Encoding]::UTF8\n$script"
+    capture(windows_program(POWERSHELL), ["-NoProfile", "-NonInteractive", "-Command", command])?.stdout
+}
+
+// ---- archives and Java -------------------------------------------------------
+
+/// Unpacks a .zip into a folder and returns how many files it held. The macOS and Windows tar
+/// also read .zip files, the Linux one does not.
+fn unzip(archive: str, folder: str) -> u64 needs { std.sys.Env, std.sys.Process } fails { Failure, std.sys.IoError } {
+    let (list, unpack) = if std.os.target() is .Linux {
+        (capture("unzip", ["-Z1", archive.clone()])?, capture("unzip", ["-qo", archive.clone(), "-d", folder.clone()], 3600)?)
+    } else {
+        let tar = tar_program()
+        (capture(tar, ["-tf", archive.clone()])?, capture(tar, ["-xf", archive.clone(), "-C", folder.clone()], 3600)?)
+    }
+    if unpack.status != .Code(0) { fail Failure { text: "could not unpack the frames: ${unpack.stderr.trim()}" } }
+    let count: u64 = 0
+    for line in list.stdout.split("\n") {
+        let name = line.trim()
+        if name != "" && !name.ends_with("/") { count = count + 1 }
+    }
+    count
+}
+
+fn tar_program() -> str needs { std.sys.Env } {
+    match std.os.target() {
+        .Windows => windows_program("tar.exe"),
+        .MacOs => "/usr/bin/tar",
+        _ => "tar",
+    }
+}
+
+@derive(std.Json) pub struct JavaAsset { binary: JavaBinary }
+@derive(std.Json) pub struct JavaBinary { package: JavaPackage }
+@derive(std.Json) pub struct JavaPackage { link: str, checksum: str }
+
+/// Fails where the farm's own client does not run.
+fn check_can_earn() fails { Failure } {
+    if std.os.target() is .Linux && std.os.host_cpu() is .Aarch64 {
+        fail Failure { text: "SheepIt's own client does not run on ARM Linux, so this computer cannot earn. Submitting and downloading work." }
+    }
+}
+
+/// A Java of our own, so nothing is installed on the computer itself.
+fn ensure_java() -> str needs { Host } fails { Failure, std.sys.IoError } {
+    let (system, java): (str, str) = match std.os.target() {
+        .MacOs => ("mac", own("java/Contents/Home/bin/java")?),
+        .Windows => ("windows", own("java/bin/java.exe")?),
+        _ => ("linux", own("java/bin/java")?),
+    }
+    if std.sys.Fs.exists(java)? { return java }
+    let cpu = if std.os.host_cpu() is .Aarch64 { "aarch64" } else { "x64" }
+    let answer = request("GET", "https://api.adoptium.net/v3/assets/latest/21/hotspot?os=$system&architecture=$cpu&image_type=jre", [], 60)?
+    let assets = decoded<Vec<JavaAsset>>(answer.body, "adoptium.net")?
+    if assets.len() == 0 { fail Failure { text: "there is no Java for this computer" } }
+    let package = assets[0].binary.package.clone()
+
+    make_own_folder()?
+    let archive = own("java.archive")?
+    fetch(package.link, archive)?
+    let hash = std.crypto.Sha256.new()
+    hash.update(std.sys.Fs.read(archive)?.view_of())
+    if std.enc.hex_str(hash.finish()) != package.checksum { fail Failure { text: "the Java download does not match its checksum" } }
+    let folder = own("java")?
+    std.sys.Fs.make_dir_all(folder)?
+    let unpacked = capture(tar_program(), ["-xf", archive.clone(), "-C", folder, "--strip-components", "1"], 600)?
+    if unpacked.status != .Code(0) { fail Failure { text: "could not unpack Java: ${unpacked.stderr.trim()}" } }
+    std.sys.Fs.remove(archive)?
+    java
+}
+
+// ---- while earning -----------------------------------------------------------
+
+/// Keeps the computer from sleeping until this process ends. The screen may still sleep.
+fn keep_awake() needs { std.sys.Env, std.sys.Process } {
+    let pid = "${std.sys.Process.pid()}"
+    let started = try {
+        match std.os.target() {
+            .MacOs => launch("caffeinate", ["-i", "-w", pid])?,
+            .Windows => launch(windows_program(POWERSHELL), ["-NoProfile", "-NonInteractive", "-Command", """
+                $$call = Add-Type -PassThru -Name Power -Namespace SheepIt -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint flags);'
+                [void]$$call::SetThreadExecutionState([uint32]2147483649)  # continuous + system required
+                Wait-Process -Id $pid
+                """])?,
+            _ => launch("systemd-inhibit", ["--what=idle:sleep", "--who=sheepit", "--why=Rendering for the farm", "tail", "--pid=$pid", "-f", "/dev/null"])?,
+        }
+    } catch {
+        // Some Linux systems have no systemd. Rendering works without this.
+        Failure { .. } | std.sys.IoError { .. } => 0,
+    }
+    let _ = started
+}
+
+/// Whether a Blender other than the farm's is running, such as a film render.
+fn someone_elses_blender() -> bool needs { std.sys.Env, std.sys.Process } fails { Failure, std.sys.IoError } {
+    if std.os.target() is .Windows {
+        return capture(windows_program("tasklist.exe"), ["/FI", "IMAGENAME eq blender.exe", "/FO", "CSV", "/NH"])?.stdout.lower().contains("blender.exe")
+    }
+    // On a Mac `comm` is the whole path, on Linux only `args` holds it.
+    let column = if std.os.target() is .MacOs { "comm=" } else { "args=" }
+    runs_blender(capture("ps", ["-axo", column])?.stdout, own("cache")?)
+}
+
+pub fn runs_blender(processes: str, cache: str) -> bool {
+    for line in processes.split("\n") {
+        if line.contains(cache) { continue }
+        // Arguments follow the program after a space. A path may hold spaces too, but not in
+        // its last part, so the first word that ends in the name is enough.
+        for word in line.split(" ") {
+            if word.starts_with("-") { break }
+            if word.lower() == "blender" || word.lower().ends_with("/blender") { return true }
+        }
+    }
+    false
+}
+
+/// An open app: its name, what tells it from others, and the command that opens it again.
+@derive(std.Json, std.Eq, std.Show)
+pub struct App { name: str, id: str, reopen: Vec<str> }
+
+@derive(std.Json) pub struct ListedApp { name: Option<str>, id: Option<str>, open: Option<str> }
+
+/// Every app that is open and that reopen_apps() could open again.
+fn open_apps() -> Vec<App> needs { Host } fails { Failure, std.sys.IoError } {
+    match std.os.target() {
+        .MacOs => {
+            let listed = capture("osascript", ["-l", "JavaScript", "-e", """
+                ObjC.import('AppKit')
+                JSON.stringify($$.NSWorkspace.sharedWorkspace.runningApplications.js
+                  .filter(a => a.activationPolicy == 0)
+                  .map(a => ({name: a.localizedName.js, id: a.bundleIdentifier.js})))
+                """])?.stdout
+            // -g: behind the current window
+            [App { name: app.name.clone() ?? "", id: app.id.clone() ?? "", reopen: ["open", "-g", "-b", app.id.clone() ?? ""] }
+                for app in decoded<Vec<ListedApp>>(listed, "osascript")? if app.id is .Some(_)]
+        },
+        .Windows => {
+            // Explorer opens them, as it would from the Start menu. An app from the Store cannot
+            // be started by its path, only by its name there.
+            let listed = powershell("""
+                $$start = Get-StartApps
+                ConvertTo-Json -Compress @(Get-Process | Where-Object { $$_.MainWindowHandle -ne 0 -and $$_.Path } | ForEach-Object {
+                  $$open = $$_.Path
+                  if ($$open -match '\\\\WindowsApps\\\\([^_\\\\]+)_[^\\\\]*_([^_\\\\]+)\\\\') {
+                    $$package = $$Matches[1] + '_' + $$Matches[2] + '!*'
+                    $$start | Where-Object { $$_.AppID -like $$package } | Select-Object -First 1 | ForEach-Object { $$open = 'shell:AppsFolder\\' + $$_.AppID }
+                  }
+                  @{ name = $$_.ProcessName; id = $$_.Path; open = $$open }
+                })
+                """)?
+            [App { name: app.name.clone() ?? "", id: app.id.clone() ?? "", reopen: ["explorer.exe", app.open.clone() ?? ""] }
+                for app in decoded<Vec<ListedApp>>(listed, "PowerShell")?]
+        },
+        _ => linux_apps()?,
+    }
+}
+
+/// Linux has no list of apps, so this takes every program of the user's that has a file to
+/// start it from again. Without a desktop in reach there are none.
+fn linux_apps() -> Vec<App> needs { Host } fails { Failure, std.sys.IoError } {
+    let apps: Vec<App> = []
+    if std.sys.Env.var("DISPLAY") is .None && std.sys.Env.var("WAYLAND_DISPLAY") is .None { return apps }
+    for line in capture("ps", ["-xo", "pid=,comm="])?.stdout.split("\n") {
+        let words = line.trim().split_once(" ") ?? continue
+        // The kernel refuses this for other users' programs. An AppImage lives in /tmp and is
+        // gone once it quits.
+        let program = std.sys.Fs.read_link("/proc/${words.before}/exe") ?? continue
+        if program.starts_with("/tmp/") || !(std.sys.Fs.exists(program) ?? false) { continue }
+        let app = App { name: words.after.trim(), id: program, reopen: [program.clone()] }
+        if !apps.contains(app) { apps.push(app) }
+    }
+    apps
+}
+
+/// Asks an app to quit the normal way, so it can save, ask, or refuse.
+fn quit_app(app: App) needs { Host } fails { Failure, std.sys.IoError } {
+    match std.os.target() {
+        .MacOs => {
+            let _ = capture("osascript", ["-l", "JavaScript", "-e", """
+                ObjC.import('AppKit')
+                function run(argv) {
+                  $$.NSRunningApplication.runningApplicationsWithBundleIdentifier(argv[0]).js.forEach(a => a.terminate)
+                }
+                """, app.id.clone()])?
+        },
+        .Windows => {
+            let _ = powershell("Get-Process | Where-Object { $$_.Path -eq $$value -and $$_.MainWindowHandle -ne 0 } | ForEach-Object { [void]$$_.CloseMainWindow() }", app.id)?
+        },
+        _ => {
+            for line in capture("ps", ["-xo", "pid="])?.stdout.split("\n") {
+                let pid = line.trim()
+                if (std.sys.Fs.read_link("/proc/$pid/exe") ?? "") == app.id { let _ = capture("kill", ["-TERM", pid])? }
+            }
+        },
+    }
+}
+
+/// Opens the apps again. One that refused to quit is still open and is left alone.
+fn reopen_apps(apps: Vec<App>) needs { Host } fails { Failure, std.sys.IoError } {
+    if apps.len() == 0 { return }
+    let still_open = open_apps()?
+    for app in apps {
+        if still_open.contains(app) { continue }
+        // One that was removed meanwhile must not keep the others closed.
+        let _ = launch(app.reopen[0], app.reopen.slice(1, app.reopen.len())) ?? 0
+    }
+}

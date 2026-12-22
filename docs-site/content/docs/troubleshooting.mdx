@@ -3,6 +3,12 @@ title: Troubleshooting
 description: What each error means and how to fix it.
 ---
 
+## Any command
+
+### "could not run curl"
+
+Every request goes through `curl`. Install it with your package manager.
+
 ## Website login
 
 ### "not logged in to the website"
@@ -23,6 +29,10 @@ launchctl kickstart -k gui/$(id -u)/local.sheepit-galleton
 
 ```bash tab="Linux"
 systemctl --user restart sheepit-galleton
+```
+
+```powershell tab="Windows"
+Start-ScheduledTask -TaskName Galleton
 ```
 
 ### "could not get the login from" a host
@@ -49,12 +59,16 @@ sheepit submit film.zip --blend shots/opening.blend
 
 ## Earning
 
+### "SheepIt's own client does not run on ARM Linux"
+
+Earn on another computer. Submitting and downloading work on this one.
+
 ### Earning runs but no frames arrive
 
-`sheepit earn status` shows the client's last message. The farm may have no work that fits your Mac at that moment. The full output of the client is in `~/.sheepit/earn.log`.
+`sheepit earn status` shows the client's last message. The farm may have no work that fits your computer at that moment. The full output of the client is in `~/.sheepit/earn.log`.
 
 If the client rejects your login, save the render key again with `sheepit login`.
 
 ### A frame does not finish
 
-At a stop or at the end of a night, a frame that takes longer than 20 minutes is dropped. If the Mac is short on memory, close more apps or use a lower `--memory` value.
+At a stop or at the end of a night, a frame that takes longer than 20 minutes is dropped. If the computer is short on memory, close more apps or use a lower `--memory` value.

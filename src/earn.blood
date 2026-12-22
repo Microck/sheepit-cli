@@ -1,0 +1,338 @@
+/// Earning points: other people's frames, rendered by the official client in the background.
+///
+/// `sheepit earn start` leaves a worker behind, which is this same program run as
+/// `sheepit _work`. The two speak through files: earn.json says what to do and how it goes,
+/// earn.lock is locked while the worker lives, and earn.stop asks it to stop.
+namespace sheepit
+
+pub const CLIENT_JAR: str = "${SITE}/media/applet/client-latest.php"
+/// How long a stop waits for the current frame before dropping it.
+pub const FRAME_GRACE: i64 = 20 * 60
+
+pub const DAY: i64 = 24 * 60 * 60
+
+/// Times are seconds since 1970.
+@derive(std.Json)
+pub struct State {
+    phase: str,
+    begin: i64,
+    until: Option<i64>,
+    /// The names of the apps to close.
+    apps: Vec<str>,
+    /// The apps that are closed now.
+    closed: Vec<App>,
+    command: Vec<str>,
+}
+
+fn load_state() -> Option<State> needs { Host } fails { Failure, std.sys.IoError } {
+    let path = own("earn.json")?
+    if !std.sys.Fs.exists(path)? { return .None }
+    .Some(decoded<State>(read_file(path)?, path)?)
+}
+
+/// In one step, so that a reader never sees half of it.
+fn save_state(state: State) needs { Host } fails { Failure, std.sys.IoError } {
+    make_own_folder()?
+    std.sys.Fs.write_atomic(own("earn.json")?, std.json.encode(state))?
+}
+
+/// The locked file, or nothing if a worker holds it. The system frees it if the worker dies.
+fn take_lock() -> Option<std.os.Fd> needs { Host } fails { Failure, std.sys.IoError } {
+    make_own_folder()?
+    let file = std.sys.Fs.open(own("earn.lock")?, .ReadWriteCreate)?
+    errdefer std.sys.Fs.close_quiet(move file)
+    let held = try { std.sys.Fs.lock(file, .ExclusiveNonBlocking)?; true } catch {
+        std.sys.IoError { kind: .WouldBlock, .. } => false,
+        _ => ?,
+    }
+    if held { return .Some(move file) }
+    std.sys.Fs.close_quiet(move file)
+    .None
+}
+
+fn is_earning() -> bool needs { Host } fails { Failure, std.sys.IoError } {
+    match take_lock()? {
+        .Some(file) => { std.sys.Fs.close_quiet(move file); false },
+        .None => true,
+    }
+}
+
+// ---- times -------------------------------------------------------------------
+
+fn now() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns.div_floor(1_000_000_000) }
+
+/// The next (or current) night from start to end. All three are seconds on the local clock,
+/// which runs without gaps here; from_local() puts the clock changes back.
+pub fn night_window(start: Clock, end: Clock, now: i64) -> (i64, i64) {
+    let until = now.div_floor(DAY) * DAY + end.seconds
+    if until <= now { until = until + DAY }
+    let begin = until.div_floor(DAY) * DAY + start.seconds
+    if begin >= until { begin = begin - DAY }
+    (begin, until)
+}
+
+fn offset_at(time: i64) -> i64 needs { std.sys.Clock } fails { std.sys.IoError } {
+    std.sys.Clock.zone_offset(std.time.Timestamp { ns: time * 1_000_000_000 })?
+}
+
+fn from_local(local: i64) -> i64 needs { std.sys.Clock } fails { std.sys.IoError } {
+    local - offset_at(local - offset_at(local)?)?
+}
+
+/// "Tue 23:30"
+fn clock_text(time: i64) -> str needs { std.sys.Clock } fails { std.sys.IoError } {
+    std.time.format_civil(std.time.local(std.time.Timestamp { ns: time * 1_000_000_000 })?, "%a %H:%M")
+}
+
+// ---- starting ----------------------------------------------------------------
+
+/// sheepit-client-7.26305.0.jar
+pub fn is_client_name(name: str) -> bool {
+    let version = (name.strip_prefix("sheepit-client-") ?? "").strip_suffix(".jar") ?? ""
+    version != "" && version.trim_matches("0123456789.") == ""
+}
+
+/// The current official client. The farm refuses old ones, so this looks for a new one each time.
+fn ensure_client() -> str needs { Host } fails { Failure, std.sys.IoError } {
+    let name = ""
+    for header in request("HEAD", CLIENT_JAR, ["location"], 60)?.header("Content-Disposition") {
+        let found = header.split_once("filename=") ?? continue
+        name = found.after.split(";")[0].trim().trim_matches("\"")
+    }
+    if !is_client_name(name) { fail Failure { text: "the farm did not offer its client, try again later" } }
+    let jar = own(name)?
+    if !std.sys.Fs.exists(jar)? {
+        let part = own("client.part")?
+        fetch(CLIENT_JAR, part)?
+        for entry in std.sys.Fs.list(own("")?)? {
+            if is_client_name(entry.name) { std.sys.Fs.remove(own(entry.name)?)? }
+        }
+        std.sys.Fs.rename(part, jar)?
+    }
+    jar
+}
+
+/// The first graphics card in what the client's --show-gpu prints, such as METAL_0 or OPTIX_0.
+pub fn first_gpu(listing: str) -> Option<str> {
+    for line in listing.split("\n") {
+        if !line.trim().starts_with("GPU_ID") { continue }
+        let pair = line.split_once(":") ?? continue
+        return .Some(pair.after.trim())
+    }
+    .None
+}
+
+fn start_worker(begin: i64, until: Option<i64>, apps: Vec<str>, memory: str) needs { Host } fails { Failure, std.sys.IoError } {
+    check_can_earn()?
+    let config = own("client.conf")?
+    if !std.sys.Fs.exists(config)? { fail Failure { text: "no render key yet, run: sheepit login" } }
+    if is_earning()? { fail Failure { text: "already earning, see: sheepit earn status" } }
+
+    let java = ensure_java()?
+    let jar = ensure_client()?
+    let cache = own("cache")?
+    std.sys.Fs.make_dir_all(cache)?
+    let gpu = first_gpu(capture(java, ["-jar", jar.clone(), "--show-gpu"])?.stdout)
+    let command: Vec<str> = [java]
+    if std.os.target() is .MacOs { command.push("-Dapple.awt.UIElement=true") }  // no Java icon in the Dock
+    command.append_cloned(["-jar", jar, "-ui", "text", "-config", config, "-cache-dir", cache, "-memory", memory.clone()])
+    match gpu {
+        .Some(id) => command.append_cloned(["-compute-method", "GPU", "-gpu", id]),
+        .None => { say("No graphics card the farm can use, so this computer renders on its CPU.")?; command.append_cloned(["-compute-method", "CPU"]) },
+    }
+
+    if load_state()? is .Some(last) { reopen_apps(last.closed)? }  // left behind if the last worker was killed
+    write_private(own("earn.log")?, "")?
+    std.sys.Fs.remove_tree(own("earn.stop")?)?
+    save_state(State { phase: "starting", begin, until, apps: apps.clone(), closed: [], command })?
+
+    let errors = own("worker.log")?
+    let _ = launch(std.sys.Process.self_path()?, ["_work"], .File { path: errors.clone(), append: false })?
+    for _ in 0..100 {
+        std.sys.Clock.sleep(std.time.millis(100))
+        if load_state()? is .Some(state) && state.phase != "starting" { return }
+    }
+    fail Failure { text: "the background worker did not start: ${read_file(errors)?.trim()}" }
+}
+
+fn earn_start(memory: str) needs { Host } fails { Failure, std.sys.IoError } {
+    start_worker(now(), .None, [], memory)?
+    say("Earning in the background. See: sheepit earn status")?
+}
+
+fn earn_night(start: Clock, end: Clock, apps: str, memory: str) needs { Host } fails { Failure, std.sys.IoError } {
+    let (local_begin, local_until) = night_window(start, end, now() + offset_at(now())?)
+    let begin = from_local(local_begin)?
+    let until = from_local(local_until)?
+    let names = [name.trim() for name in apps.split(",") if name.trim() != ""]
+    start_worker(begin, .Some(until), names, memory)?
+    let closing = if names.len() > 0 { ", with ${joined(names, ", ")} closed" } else { "" }
+    say("Will earn from ${clock_text(begin)?} until ${clock_text(until)?}$closing.")?
+    say("Keep the computer plugged in, and the lid open if it has one.")?
+}
+
+// ---- the background worker ---------------------------------------------------
+
+/// How the worker was asked to stop: after the current frame, or right away.
+@derive(Copy, std.Eq, std.Show)
+pub enum Stop { No, AfterFrame, Now }
+
+/// Waits a second, or until a signal arrives, and says whether to stop. `sheepit earn stop`
+/// leaves a file, because Windows has no signals.
+fn wait_or_stop(signals: std.sys.SignalWatcher) -> Stop needs { Host } fails { Failure, std.sys.IoError } {
+    if std.sys.Signals.wait(signals, .Some(1_000_000_000))? is .Some(signal) {
+        // Left for the rest of the worker to find too.
+        write_private(own("earn.stop")?, if signal is .Term { "now" } else { "frame" })?
+    }
+    let request = own("earn.stop")?
+    if !std.sys.Fs.exists(request)? { return .No }
+    if read_file(request)?.trim() == "now" { .Now } else { .AfterFrame }
+}
+
+/// Waits, closes apps, runs the client, reopens the apps.
+fn work() needs { Host } fails { Failure, std.sys.IoError } {
+    // Whoever looks whether a worker runs holds the lock for a moment.
+    let lock = loop (tries: u64 = 0) {
+        if take_lock()? is .Some(file) { break move file }
+        if tries == 50 { fail Failure { text: "another worker is running" } }
+        std.sys.Clock.sleep(std.time.millis(100))
+        continue(tries + 1)
+    }
+    defer std.sys.Fs.close_quiet(move lock)
+    let state = load_state()? ?? fail Failure { text: "earn.json is missing" }
+    let signals = std.sys.Signals.open([.Int, .Term])?
+    defer std.sys.Signals.close(move signals) ?? ()
+    keep_awake()
+
+    let problem = try { earn(mut state, signals)?; "" } catch {
+        Failure { text } => text,
+        std.sys.IoError { kind, path } => "$path: $kind",
+    }
+    // Whatever happened, the apps come back.
+    reopen_apps(state.closed)?
+    state.closed = []
+    state.phase = if problem == "" { "stopped" } else { "stopped: $problem" }
+    save_state(state)?
+}
+
+fn earn(mut state: State, signals: std.sys.SignalWatcher) needs { Host } fails { Failure, std.sys.IoError } {
+    let until = state.until ?? std.i64.MAX
+    state.phase = "waiting for the start time"
+    save_state(state)?
+    while now() < state.begin {
+        if wait_or_stop(signals)? != .No { return }
+    }
+    // Two renders on one graphics card would only slow each other down.
+    while someone_elses_blender()? {
+        if state.phase != "waiting for your own Blender to finish" {
+            state.phase = "waiting for your own Blender to finish"
+            save_state(state)?
+        }
+        for _ in 0..5 {
+            if wait_or_stop(signals)? != .No || now() >= until { return }
+        }
+    }
+    if now() >= until { return }
+
+    if state.apps.len() > 0 {
+        let wanted = [name.lower() for name in state.apps]
+        state.closed = [app.clone() for app in open_apps()? if wanted.contains(app.name.lower())]
+        save_state(state)?  // before quitting, so that a crash cannot forget them
+        for app in state.closed { quit_app(app)? }
+    }
+    state.phase = "earning"
+    save_state(state)?
+
+    let command = std.sys.command(state.command[0])
+    command.args = state.command.slice(1, state.command.len())
+    let log = std.sys.Stream.File { path: own("earn.log")?, append: false }
+    let client = std.sys.spawn_io(command, std.sys.SpawnOptions {
+        stdin: .Pipe, stdout: log.clone(), stderr: log.clone(), own_group: false, reset_sigpipe: true,
+    })?
+    let problem = try { watch_client(mut client, mut state, signals)?; "" } catch {
+        Failure { text } => text,
+        std.sys.IoError { kind, path } => "$path: $kind",
+    }
+    // One that did not end in time, or that nobody watches any more, must not go on alone.
+    if (client.try_wait() ?? .None) is .None {
+        std.sys.IoChild.abort(move client)
+    } else {
+        let _ = std.sys.IoChild.wait(move client)?
+    }
+    if problem != "" { fail Failure { text: problem } }
+}
+
+/// Returns when the client has ended, or when it has ignored every request to.
+fn watch_client(mut client: std.sys.IoChild, mut state: State, signals: std.sys.SignalWatcher) needs { Host } fails { Failure, std.sys.IoError } {
+    let until = state.until ?? std.i64.MAX
+    while client.try_wait()? is .None {
+        if wait_or_stop(signals)? != .No || now() >= until { break }
+    }
+    if client.try_wait()? is .Some(_) { return }
+    state.phase = "finishing the current frame"
+    save_state(state)?
+    client.write_all("stop\n") ?? ()  // the client's own commands
+    let deadline = now() + FRAME_GRACE
+    while client.try_wait()? is .None && now() < deadline {
+        if wait_or_stop(signals)? is .Now { break }
+    }
+    if client.try_wait()? is .Some(_) { return }
+    client.write_all("quit\n") ?? ()  // ends Blender and signs out
+    let _ = client.wait_within(60_000_000_000)?
+}
+
+// ---- sheepit earn status and stop --------------------------------------------
+
+/// What the client has done so far: frames, points, and the last thing it said.
+pub fn read_log(text: str) -> (i64, i64, str) {
+    let frames: i64 = 0
+    let points: i64 = 0
+    let last: str = ""
+    for raw in text.replace("\r", "\n").split("\n") {
+        let line = raw.trim()
+        if line == "" { continue }
+        frames = number_after(line, "Frames rendered: ") ?? frames
+        points = number_after(line, "Points earned: ") ?? points
+        last = line
+    }
+    (frames, points, last)
+}
+
+fn number_after(line: str, label: str) -> Option<i64> {
+    let .Some(found) = std.text.find_sub_in(line, 0, line.len, label) else { return .None }
+    let from = found + label.len
+    digits(line[from..line.skip_bytes(from, { byte => byte >= '0' && byte <= '9' })])
+}
+
+fn earn_status() needs { Host } fails { Failure, std.sys.IoError } {
+    let earning = is_earning()?
+    let .Some(state) = load_state()? else { return say("Not earning.")? }
+    if earning {
+        say("${state.phase[0..1].upper()}${state.phase[1..state.phase.len]}.")?
+        if state.until is .Some(until) { say("Until ${clock_text(until)?}.")? }
+    } else {
+        say("Not earning. Last session:")?
+        if state.phase.starts_with("stopped: ") { say(state.phase)? }
+    }
+    let (frames, points, last) = read_log(read_file(own("earn.log")?)?)
+    say("$frames frames rendered, ${thousands(points)} points")?
+    if last != "" { say("Client: $last")? }
+}
+
+fn earn_stop(immediately: bool) needs { Host } fails { Failure, std.sys.IoError } {
+    if !is_earning()? {
+        // A worker that was killed could not reopen its apps.
+        if load_state()? is .Some(state) && state.closed.len() > 0 {
+            reopen_apps(state.closed)?
+            save_state(State { closed: [], ..state })?
+        }
+        return say("Not earning.")?
+    }
+    write_private(own("earn.stop")?, if immediately { "now" } else { "frame" })?
+    while is_earning()? {
+        if load_state()? is .Some(state) { progress("Stopping: ${state.phase}") }
+        std.sys.Clock.sleep(std.time.seconds(1))
+    }
+    progress("")
+    say("Stopped.")?
+}

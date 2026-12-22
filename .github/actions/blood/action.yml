@@ -1,0 +1,13 @@
+name: Install Blood
+description: Installs the Blood compiler this project is built with. Its installer checks the archive against its published checksum.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        # Blood breaks compatibility between releases, so this moves by hand.
+        VERSION: 0.0.19
+      run: |
+        curl -fsSL --retry 3 "https://raw.githubusercontent.com/anomalyco/blood/v$VERSION/tools/install/install.sh" -o "$RUNNER_TEMP/install-blood.sh"
+        sh "$RUNNER_TEMP/install-blood.sh" --version "$VERSION"
+        echo "$HOME/.blood/bin" >> "$GITHUB_PATH"

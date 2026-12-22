@@ -1,0 +1,294 @@
+/// The website: its API, the saved login, and every other download.
+///
+/// All of it goes through the system's curl. Blood has a TLS of its own, but its authors say it
+/// is not audited and not for production, and the website password passes through here.
+namespace sheepit
+
+pub const SITE: str = "https://api.sheepit-renderfarm.com"
+pub const API: str = "${SITE}/api/v9"
+pub const LOGIN_HELP: str = "https://sheepit.micr.dev/docs/login"
+pub const GALLETON: str = "http://127.0.0.1:8771/v1/sessions/sheepit"
+pub const LOGIN_COOKIE: str = "REMEMBERME"
+pub const LOGGED_OUT: str = "not logged in to the website, run: sheepit login"
+
+// ---- curl --------------------------------------------------------------------
+
+/// One line of a curl config file. Newlines cannot break out of the quotes.
+pub fn option(name: str, value: str) -> str {
+    let quoted = value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r")
+    "$name = \"$quoted\""
+}
+
+/// Runs curl with options for one or more requests. They go in on standard input, because `ps`
+/// shows a command line to every user of the machine, and some hold a password or a token.
+fn curl(options: Vec<str>, show_progress: bool = false) -> std.sys.Output needs { std.sys.Process } fails { Failure, std.sys.IoError } {
+    let command = std.sys.command("curl")
+    command.args = ["-q", "-K", "-"]  // -q: a personal .curlrc must not interfere
+    let child = try {
+        std.sys.spawn_io(command, std.sys.SpawnOptions {
+            stdin: .Pipe, stdout: .Capture, stderr: if show_progress { .Inherit } else { .Capture },
+            own_group: false, reset_sigpipe: true,
+        })?
+    } catch {
+        std.sys.IoError { kind, .. } => fail Failure { text: "could not run curl, which every download needs: $kind" },
+    }
+    let written = try { child.write_all("${joined(options, "\n")}\n")?; true } catch { std.sys.IoError { .. } => false }
+    child.close_stdin()
+    let output = std.sys.IoChild.close(move child)?
+    if !written { fail curl_problem(output) }
+    output
+}
+
+/// curl's own explanation: "curl: (6) Could not resolve host: ..." -> "Could not resolve host: ..."
+fn curl_problem(output: std.sys.Output) -> Failure {
+    let text = output.stderr.trim()
+    if text.starts_with("curl: (") {
+        text = (text.split_once(") ") ?? std.text.Pair { before: "", after: text.clone() }).after
+    }
+    Failure { text: if text == "" { "the request failed" } else { text } }
+}
+
+pub struct Reply { status: u64, headers: Vec<str>, body: str }
+
+/// Splits what curl prints with `include`: a status line, headers, an empty line and the body.
+pub fn parse_reply(text: str) -> Option<Reply> {
+    let .Some(end) = std.text.find_sub_in(text, 0, text.len, "\r\n\r\n") else { return .None }
+    let head: str = text[0..end].clone()
+    let headers = head.split("\r\n")
+    let rest: str = text[end + 4..text.len].clone()
+    let words = headers[0].split(" ")
+    if words.len() < 2 { return .None }
+    let .Some(status) = digits(words[1]) else { return .None }
+    // "103 Early Hints" and the like come before the real answer.
+    if status < 200 { return parse_reply(rest) }
+    .Some(Reply { status: status.to_u64(), headers, body: rest })
+}
+
+/// The values of a header, in order.
+pub fn Reply.header(reply: Reply, name: str) -> Vec<str> {
+    let found: Vec<str> = []
+    for line in reply.headers {
+        let .Some(colon) = std.text.find_sub_in(line, 0, line.len, ":") else { continue }
+        if std.text.eq_ignore_ascii_case(line[0..colon], name) {
+            found.push(line[colon + 1..line.len].trim())
+        }
+    }
+    found
+}
+
+/// Sends one request. `options` holds what this one needs beyond the usual.
+fn request(method: str, url: str, options: Vec<str>, seconds: u64) -> Reply needs { std.sys.Process } fails { Failure, std.sys.IoError } {
+    let all: Vec<str> = ["include", "silent", "show-error", "suppress-connect-headers", "max-time = $seconds", option("url", url),
+        if method == "HEAD" { "head" } else { option("request", method) }, option("user-agent", "sheepit-cli/${VERSION}")]
+    all.append_cloned(options)
+    let output = curl(all)?
+    if output.status != .Code(0) { fail curl_problem(output) }
+    parse_reply(output.stdout) ?? fail Failure { text: "the answer was not HTTP" }
+}
+
+/// Adds a JSON body, unless it is empty.
+fn add_json(mut options: Vec<str>, body: str) {
+    if body == "" { return }
+    options.push(option("header", "Content-Type: application/json"))
+    options.push(option("data-raw", body))
+}
+
+/// Saves a download, with curl's own progress bar if someone is watching.
+fn fetch(url: str, target: str) needs { std.sys.Process, std.sys.Stdio } fails { Failure, std.sys.IoError } {
+    let watching = std.sys.Stdio.is_tty(2)
+    let output = curl(["fail", "location", if watching { "progress-bar" } else { "silent\nshow-error" }, option("url", url),
+        option("output", target), option("user-agent", "sheepit-cli/${VERSION}")], watching)?
+    if output.status != .Code(0) { fail curl_problem(output) }
+}
+
+// ---- the saved login ---------------------------------------------------------
+
+@derive(std.Json) pub struct Problem { code: str = "", message: str }
+@derive(std.Json) pub struct ProblemAnswer { error: Problem }
+@derive(std.Json) pub struct GalletonHeaders { headers: Map<str, str> }
+@derive(std.Json, Copy) pub struct GalletonSession { revision: i64 }
+
+/// Asks the Galleton daemon, which stores the website login and renews it every day. Nothing
+/// when it knows no such login.
+///
+/// The site's "remember me" cookie lasts 7 days, and the site hands out a new one whenever it is
+/// used without a live session (those end after about 24 idle minutes). A daily renewal
+/// therefore never runs out. See galleton.json for the renewal itself.
+fn galleton(method: str, action: str, body: str) -> Option<str> needs { Host } fails { Failure, std.sys.IoError } {
+    let token_file = own("galleton/api.token")?
+    if !std.sys.Fs.exists(token_file)? {
+        fail Failure { text: "Galleton is not set up on this machine, see ${LOGIN_HELP}" }
+    }
+    let options: Vec<str> = [option("header", "Authorization: Bearer ${read_file(token_file)?.trim()}"), option("noproxy", "*")]
+    add_json(mut options, body)
+    let reply = try { request(method, "${GALLETON}$action", options, 60)? } catch {
+        Failure { .. } => fail Failure { text: "Galleton is not running, see ${LOGIN_HELP}" },
+        _ => ?,
+    }
+    if reply.status < 300 { return .Some(reply.body) }
+    let problem = decoded<ProblemAnswer>(reply.body, "Galleton")?.error
+    if problem.code == "not_found" { return .None }
+    fail Failure { text: "the saved login needs attention: ${problem.message} Try: sheepit login" }
+}
+
+/// The cookie that signs in to the website, as a Cookie header.
+fn saved_login() -> str needs { Host } fails { Failure, std.sys.IoError } {
+    let host_file = own("login-host")?
+    if std.sys.Fs.exists(host_file)? {
+        let host = read_file(host_file)?.trim()
+        // The key is tied to one command there, so none is sent. -F none: a personal SSH config
+        // must not interfere.
+        let answer = capture("ssh", ["-F", "none", "-i", own("login-key")?, "-o", "IdentitiesOnly=yes",
+            "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host.clone()])?
+        if answer.status != .Code(0) {
+            fail Failure { text: "could not get the login from $host: ${answer.stderr.trim()}" }
+        }
+        return answer.stdout.trim()
+    }
+    if galleton("POST", "/headers", "{\"url\":\"${API}/session\"}")? is .Some(answer) {
+        for cookie in (decoded<GalletonHeaders>(answer, "Galleton")?.headers.get("Cookie") ?? "").split("; ") {
+            // Only the login itself: the short session next to it belongs to Galleton.
+            if cookie.starts_with("${LOGIN_COOKIE}=") { return cookie.clone() }
+        }
+    }
+    fail Failure { text: LOGGED_OUT }
+}
+
+/// The login cookie of a Set-Cookie header, in the form Galleton takes: without the site's
+/// Max-Age, which would count from the wrong moment.
+pub fn login_cookie(set_cookies: Vec<str>) -> Option<str> {
+    for line in set_cookies {
+        if !line.starts_with("${LOGIN_COOKIE}=") { continue }
+        let parts = line.split(";")
+        for part in parts {
+            let attribute = part.trim()
+            if attribute.lower().starts_with("expires=") {
+                return .Some("${parts[0].trim()}; Path=/; Expires=${attribute[8..attribute.len]}; Secure; HttpOnly")
+            }
+        }
+    }
+    .None
+}
+
+// ---- the API -----------------------------------------------------------------
+
+/// A session on the website: its cookies, and the CSRF token that every write needs. It ends
+/// with this run and is never saved.
+pub struct Website { cookies: Map<str, str> = Map.new(), csrf: str = "" }
+
+@derive(std.Json) pub struct SessionUser { id: str }
+@derive(std.Json) pub struct SessionAnswer { csrf_token: str, user: Option<SessionUser> }
+
+/// The options that identify this session.
+fn Website.options(site: Website) -> Vec<str> {
+    let cookies = ["${entry.0}=${entry.1}" for entry in site.cookies.entries()]
+    [option("header", "Accept: application/json"), option("header", "X-CSRF-Token: ${site.csrf}"),
+        option("header", "Cookie: ${joined(cookies, "; ")}")]
+}
+
+/// Sends JSON ("" for none) and keeps the cookies of the answer.
+fn Website.send(mut site: Website, method: str, path: str, body: str, seconds: u64) -> Reply
+    needs { std.sys.Process } fails { Failure, std.sys.IoError }
+{
+    let options = site.options()
+    add_json(mut options, body)
+    let reply = request(method, "${API}$path", options, seconds)?
+    for line in reply.header("Set-Cookie") {
+        let pair = line.split(";")[0].split_once("=") ?? continue
+        site.cookies.insert(pair.before, pair.after)
+    }
+    if reply.status >= 300 { fail api_problem(reply) }
+    reply
+}
+
+/// The same, for callers that only want the JSON of the answer.
+fn Website.call(mut site: Website, method: str, path: str, body: str = "", seconds: u64 = 60) -> str
+    needs { std.sys.Process } fails { Failure, std.sys.IoError }
+{
+    site.send(method, path, body, seconds)?.body
+}
+
+pub fn api_problem(reply: Reply) -> Failure {
+    let message = try { std.json.decode<ProblemAnswer>(reply.body)?.error.message } catch {
+        std.json.Bad { .. } => "the website answered HTTP ${reply.status}",
+    }
+    Failure { text: if reply.status == 401 && message != "Authentication failed" { LOGGED_OUT } else { message } }
+}
+
+/// Starts the session and returns the user it belongs to, if any.
+fn Website.start(mut site: Website) -> Option<SessionUser> needs { std.sys.Process } fails { Failure, std.sys.IoError } {
+    let answer = decoded<SessionAnswer>(site.call("GET", "/session")?, "the website")?
+    site.csrf = answer.csrf_token.clone()
+    answer.user.clone()
+}
+
+/// A session signed in with the saved login, and the user's id.
+fn signed_in() -> (Website, str) needs { Host } fails { Failure, std.sys.IoError } {
+    let site = Website {}
+    let pair = saved_login()?.split_once("=") ?? fail Failure { text: LOGGED_OUT }
+    site.cookies.insert(pair.before, pair.after)
+    let .Some(user) = site.start()? else { fail Failure { text: LOGGED_OUT } }
+    (site, user.id)
+}
+
+// ---- sheepit login -----------------------------------------------------------
+
+@derive(std.Json)
+pub struct NewLogin {
+    provider: str,
+    cookie_origin: str,
+    set_cookies: Vec<str>,
+    @std.Json(omit_empty: true) replace: Option<bool>,
+    @std.Json(omit_empty: true) expected_revision: Option<i64>,
+}
+
+/// Signs in once with the password and leaves the login with Galleton. The password is not kept.
+fn login_to_website(user: str, password: str) needs { Host } fails { Failure, std.sys.IoError } {
+    let host_file = own("login-host")?
+    if std.sys.Fs.exists(host_file)? {
+        fail Failure { text: "this machine uses the login of ${read_file(host_file)?.trim()}, so log in there" }
+    }
+    // First, so that a missing Galleton is found before the password is sent.
+    let known = galleton("GET", "", "")?
+    let site = Website {}
+    let _ = site.start()?
+    let answer = site.send("POST", "/session", std.json.encode(Credentials { login: user.clone(), password: password.clone() }), 60)?
+    let cookie = login_cookie(answer.header("Set-Cookie")) ?? fail Failure { text: "the website did not give a lasting login" }
+    let login = NewLogin { provider: "sheepit", cookie_origin: SITE, set_cookies: [cookie], replace: .None, expected_revision: .None }
+    if known is .Some(session) {
+        login.replace = .Some(true)
+        login.expected_revision = .Some(decoded<GalletonSession>(session, "Galleton")?.revision)
+    }
+    let _ = galleton("PUT", "", std.json.encode(login))?
+    // Proves that renewal works, today rather than next week.
+    let _ = galleton("POST", "/refresh", "{}")?
+}
+
+@derive(std.Json) pub struct Credentials { login: str, password: str }
+
+fn login(user: Option<str>, password_file: Option<str>, key_file: Option<str>) needs { Host } fails { Failure, std.sys.IoError } {
+    let name = user.clone() ?? ""
+    let password = ""
+    let key = ""
+    if password_file is .Some(_) || key_file is .Some(_) {
+        if password_file is .Some(path) { password = read_file(path)?.trim() }
+        if key_file is .Some(path) { key = read_file(path)?.trim() }
+    } else if std.sys.Stdio.is_tty(0) {
+        if name == "" { name = ask("SheepIt login: ")? }
+        password = ask_secret("Website password (empty to skip): ")?
+        key = ask_secret("Render key (empty to skip): ")?
+    } else {
+        fail Failure { text: "no terminal to ask on, use --password-file and --key-file" }
+    }
+    if name == "" { fail Failure { text: "a login name is needed" } }
+    if password == "" && key == "" { fail Failure { text: "no password or render key given, nothing saved" } }
+    if key != "" {
+        // Java properties syntax, where a backslash is the only special character that matters here.
+        write_private(own("client.conf")?, "login=${name.replace("\\", "\\\\")}\npassword=${key.replace("\\", "\\\\")}\n")?
+        say("Render key saved. It is checked when you start earning.")?
+    }
+    if password != "" {
+        login_to_website(name, password)?
+        say("Logged in to the website as $name.")?
+    }
+}

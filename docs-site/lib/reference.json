@@ -1,169 +1,180 @@
 {
-  "login": {
-    "usage": "sheepit login [USER] [--password-file PASSWORD_FILE] [--key-file KEY_FILE]",
-    "about": "save your website login and render key",
-    "arguments": [
-      {
-        "name": "user",
-        "value": "",
-        "default": "",
-        "description": "your SheepIt login"
-      },
-      {
-        "name": "--password-file",
-        "value": "PASSWORD_FILE",
-        "default": "",
-        "description": "read the website password from a file"
-      },
-      {
-        "name": "--key-file",
-        "value": "KEY_FILE",
-        "default": "",
-        "description": "read the render key from a file"
-      }
-    ]
-  },
-  "earn start": {
-    "usage": "sheepit earn start [--memory MEMORY]",
-    "about": "start now, in the background",
-    "arguments": [
-      {
-        "name": "--memory",
-        "value": "MEMORY",
-        "default": "8G",
-        "description": "most memory a render may use"
-      }
-    ]
-  },
-  "earn night": {
-    "usage": "sheepit earn night START END [--apps APPS] [--memory MEMORY]",
-    "about": "close heavy apps, earn between two times, reopen them",
-    "arguments": [
-      {
-        "name": "start",
-        "value": "",
-        "default": "",
-        "description": "for example 23:30"
-      },
-      {
-        "name": "end",
-        "value": "",
-        "default": "",
-        "description": "for example 08:00"
-      },
-      {
-        "name": "--apps",
-        "value": "APPS",
-        "default": "Notion,Discord,Spotify,Slack",
-        "description": "apps to close if open"
-      },
-      {
-        "name": "--memory",
-        "value": "MEMORY",
-        "default": "8G",
-        "description": "most memory a render may use"
-      }
-    ]
-  },
-  "earn status": {
-    "usage": "sheepit earn status",
-    "about": "show what the client is doing",
-    "arguments": []
-  },
-  "earn stop": {
-    "usage": "sheepit earn stop [--now]",
-    "about": "stop after the current frame",
-    "arguments": [
-      {
-        "name": "--now",
-        "value": "",
-        "default": "",
-        "description": "drop the current frame"
-      }
-    ]
-  },
-  "submit": {
-    "usage": "sheepit submit FILE [--frames FRAMES] [--blend BLEND] [--cpu] [--allow-missing]",
-    "about": "send a .blend, or a .zip with one, to the farm",
-    "arguments": [
-      {
-        "name": "file",
-        "value": "",
-        "default": "",
-        "description": ""
-      },
-      {
-        "name": "--frames",
-        "value": "FRAMES",
-        "default": "",
-        "description": "5, 1-250 or 1-250:2 (default: what the file says)"
-      },
-      {
-        "name": "--blend",
-        "value": "BLEND",
-        "default": "",
-        "description": "which .blend to render, when a .zip holds several"
-      },
-      {
-        "name": "--cpu",
-        "value": "",
-        "default": "",
-        "description": "render on CPUs instead of GPUs"
-      },
-      {
-        "name": "--allow-missing",
-        "value": "",
-        "default": "",
-        "description": "submit even if textures are missing"
-      }
-    ]
-  },
-  "status": {
-    "usage": "sheepit status [PROJECT]",
-    "about": "show your points and projects, or one project",
-    "arguments": [
-      {
-        "name": "project",
-        "value": "",
-        "default": "",
-        "description": ""
-      }
-    ]
-  },
-  "download": {
-    "usage": "sheepit download PROJECT [FOLDER]",
-    "about": "wait for a project to finish and get its frames",
-    "arguments": [
-      {
-        "name": "project",
-        "value": "",
-        "default": "",
-        "description": ""
-      },
-      {
-        "name": "folder",
-        "value": "",
-        "default": "",
-        "description": "where to put them (default: the project's name)"
-      }
-    ]
-  },
-  "delete": {
-    "usage": "sheepit delete PROJECT [--yes]",
-    "about": "remove a project from the farm",
-    "arguments": [
-      {
-        "name": "project",
-        "value": "",
-        "default": "",
-        "description": ""
-      },
-      {
-        "name": "--yes",
-        "value": "",
-        "default": "",
-        "description": "do not ask"
-      }
-    ]
-  }
+  "commands": [
+    {
+      "name": "login",
+      "usage": "sheepit login [USER] [--password-file FILE] [--key-file FILE]",
+      "about": "save your website login and render key",
+      "arguments": [
+        {
+          "name": "user",
+          "value": "",
+          "default": "",
+          "description": "your SheepIt login"
+        },
+        {
+          "name": "--password-file",
+          "value": "FILE",
+          "default": "",
+          "description": "read the website password from a file"
+        },
+        {
+          "name": "--key-file",
+          "value": "FILE",
+          "default": "",
+          "description": "read the render key from a file"
+        }
+      ]
+    },
+    {
+      "name": "earn start",
+      "usage": "sheepit earn start [--memory MEMORY]",
+      "about": "start now, in the background",
+      "arguments": [
+        {
+          "name": "--memory",
+          "value": "MEMORY",
+          "default": "8G",
+          "description": "most memory a render may use"
+        }
+      ]
+    },
+    {
+      "name": "earn night",
+      "usage": "sheepit earn night START END [--apps APPS] [--memory MEMORY]",
+      "about": "close heavy apps, earn between two times, reopen them",
+      "arguments": [
+        {
+          "name": "start",
+          "value": "",
+          "default": "",
+          "description": "for example 23:30"
+        },
+        {
+          "name": "end",
+          "value": "",
+          "default": "",
+          "description": "for example 08:00"
+        },
+        {
+          "name": "--apps",
+          "value": "APPS",
+          "default": "Notion,Discord,Spotify,Slack",
+          "description": "apps to close if open"
+        },
+        {
+          "name": "--memory",
+          "value": "MEMORY",
+          "default": "8G",
+          "description": "most memory a render may use"
+        }
+      ]
+    },
+    {
+      "name": "earn status",
+      "usage": "sheepit earn status",
+      "about": "show what the client is doing",
+      "arguments": []
+    },
+    {
+      "name": "earn stop",
+      "usage": "sheepit earn stop [--now]",
+      "about": "stop after the current frame",
+      "arguments": [
+        {
+          "name": "--now",
+          "value": "",
+          "default": "",
+          "description": "drop the current frame"
+        }
+      ]
+    },
+    {
+      "name": "submit",
+      "usage": "sheepit submit FILE [--frames FRAMES] [--blend PATH] [--cpu] [--allow-missing]",
+      "about": "send a .blend, or a .zip with one, to the farm",
+      "arguments": [
+        {
+          "name": "file",
+          "value": "",
+          "default": "",
+          "description": "the .blend or .zip"
+        },
+        {
+          "name": "--frames",
+          "value": "FRAMES",
+          "default": "",
+          "description": "5, 1-250 or 1-250:2 (default: what the file says)"
+        },
+        {
+          "name": "--blend",
+          "value": "PATH",
+          "default": "",
+          "description": "which .blend to render, when a .zip holds several"
+        },
+        {
+          "name": "--cpu",
+          "value": "",
+          "default": "",
+          "description": "render on CPUs instead of GPUs"
+        },
+        {
+          "name": "--allow-missing",
+          "value": "",
+          "default": "",
+          "description": "submit even if textures are missing"
+        }
+      ]
+    },
+    {
+      "name": "status",
+      "usage": "sheepit status [PROJECT]",
+      "about": "show your points and projects, or one project",
+      "arguments": [
+        {
+          "name": "project",
+          "value": "",
+          "default": "",
+          "description": "the number of one project"
+        }
+      ]
+    },
+    {
+      "name": "download",
+      "usage": "sheepit download PROJECT [FOLDER]",
+      "about": "wait for a project to finish and get its frames",
+      "arguments": [
+        {
+          "name": "project",
+          "value": "",
+          "default": "",
+          "description": "the number of the project"
+        },
+        {
+          "name": "folder",
+          "value": "",
+          "default": "",
+          "description": "where to put them (default: the project's name)"
+        }
+      ]
+    },
+    {
+      "name": "delete",
+      "usage": "sheepit delete PROJECT [--yes]",
+      "about": "remove a project from the farm",
+      "arguments": [
+        {
+          "name": "project",
+          "value": "",
+          "default": "",
+          "description": "the number of the project"
+        },
+        {
+          "name": "--yes",
+          "value": "",
+          "default": "",
+          "description": "do not ask"
+        }
+      ]
+    }
+  ]
 }

@@ -1,9 +1,9 @@
 ---
 title: Earn points
-description: Render other people's frames on your Mac, now or overnight.
+description: Render other people's frames on your computer, now or overnight.
 ---
 
-Earning needs an Apple Silicon Mac and a [render key](/docs/login#save-a-render-key).
+Earning works on [most computers](/docs#what-runs-where) and needs a [render key](/docs/login#save-a-render-key).
 
 ## Earn now
 
@@ -12,6 +12,8 @@ sheepit earn start
 ```
 
 Rendering continues in the background after you close the terminal. The first start also downloads the client and Java.
+
+`sheepit` uses the first graphics card that the farm supports. Without one, it renders on the CPU.
 
 ```bash
 sheepit earn status
@@ -43,7 +45,7 @@ This command covers one night:
 3. It lets the current frame finish, for up to 20 minutes.
 4. It reopens the apps that it closed.
 
-By default it closes Notion, Discord, Spotify, and Slack. To choose other apps, name them as they appear in the menu bar:
+By default it closes Notion, Discord, Spotify, and Slack. To choose other apps, name them:
 
 ```bash
 sheepit earn night 23:30 08:00 --apps "Figma,Slack"
@@ -51,9 +53,15 @@ sheepit earn night 23:30 08:00 --apps "Figma,Slack"
 
 To close nothing, use `--apps ""`.
 
+The name to use depends on the system:
+
+- **macOS:** the name in the menu bar.
+- **Windows:** the name of the .exe file without `.exe`. Only an app with an open window is closed. An app that keeps running in the notification area when you close its window, such as Discord, still uses memory unless you change that in its settings.
+- **Linux:** the name of the program, as `ps -e` shows it. `sheepit` skips a program that it could not open again, such as one inside a Flatpak.
+
 Apps get a normal quit request. If an app refuses, for example because of unsaved work, it stays open.
 
-Keep the Mac plugged in with the lid open. `sheepit` prevents idle sleep while it runs, but a closed lid can still put the Mac to sleep.
+Keep the computer plugged in, and leave the lid of a laptop open. `sheepit` prevents idle sleep while it runs, but a closed lid can still put the computer to sleep. On Linux this needs systemd.
 
 ## Limit the memory
 
@@ -63,6 +71,6 @@ A render may use up to 8 GB. To change that, use `--memory`:
 sheepit earn start --memory 12G
 ```
 
-## Share the Mac with your own Blender
+## Share the computer with your own Blender
 
 If your own Blender is running when earning is due to start, `sheepit` waits until Blender closes. It does not pause for a Blender that you open later.

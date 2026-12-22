@@ -1,0 +1,50 @@
+# A version tag builds every platform and makes a GitHub release of the archives. The npm
+# packages are left as the artifact npm-tarballs. Publish the platform ones first, because the
+# main one needs them:
+#
+#     gh run download RUN --name npm-tarballs
+#     for file in microck-*.tgz sheepit-cli-*.tgz; do npm publish "./$file" --access public; done
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    uses: ./.github/workflows/build.yml
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - run: test "v$(node -p "require('./npm/package.json').version")" = "$GITHUB_REF_NAME"
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: bin-*
+          path: bin
+          merge-multiple: true
+      - name: Pack the archives
+        run: |
+          mkdir archives
+          for folder in bin/*; do
+            platform=$(basename "$folder")
+            chmod +x "$folder"/* # artifacts lose it
+            cp LICENSE galleton.json sheepit-galleton.service sheepit-galleton.plist sheepit-galleton.ps1 "$folder"
+            if [ "$platform" = win32-x64 ]; then
+              (cd "$folder" && zip -q "../../archives/sheepit-$platform.zip" ./*)
+            else
+              tar -czf "archives/sheepit-$platform.tar.gz" -C "$folder" $(ls "$folder")
+            fi
+          done
+          cd archives && sha256sum -- * > SHA256SUMS.txt
+      - name: Publish the release
+        run: gh release create "$GITHUB_REF_NAME" archives/* --latest --title "$GITHUB_REF_NAME" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

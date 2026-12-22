@@ -1,0 +1,286 @@
+/// Spending points: your own projects on the farm.
+namespace sheepit
+
+pub const COMPUTE_CPU: u64 = 1
+pub const COMPUTE_GPU: u64 = 8
+
+// What the website answers, reduced to the fields used here. Fields it may leave empty are
+// Options. `raw` ones are passed back as they came.
+@derive(std.Json) pub struct Started { token: str, part_size: u64, parts: u64 }
+@derive(std.Json) pub struct Analysis { status: str, problem: Option<str>, name: Option<str>, files: Option<Vec<BlendFile>> }
+@derive(std.Json) pub struct BlendFile { path: str, problem: Option<str>, blend: Option<Blend> }
+@derive(std.Json)
+pub struct Blend {
+    executable: Option<str>,
+    engine: Option<str>,
+    start_frame: Option<i64>,
+    end_frame: Option<i64>,
+    step_frame: Option<i64>,
+    denoising: Option<bool>,
+    can_use_tile: Option<bool>,
+    image_extension: Option<str>,
+    missing_files: Option<Vec<str>>,
+    warning: Option<str>,
+}
+@derive(std.Json) pub struct Message { message: str }
+@derive(std.Json) pub struct Rules { problem: Option<Message>, must_render_first: bool }
+@derive(std.Json, Copy) pub struct Progress { finished: u64, total: u64, remaining_time: Option<f64> }
+@derive(std.Json) pub struct Blocked { reason: Option<str>, code: Option<i64> }
+@derive(std.Json) pub struct Warnings { blocked: Option<Blocked> }
+@derive(std.Json) pub struct Project { id: u64, name: str, status: str, progress: Progress, warnings: Warnings }
+@derive(std.Json, Copy) pub struct Created { id: u64 }
+@derive(std.Json) pub struct Profile { summary: ProfileSummary }
+@derive(std.Json, Copy) pub struct ProfileSummary { points: i64, rendered_frames: i64 }
+@derive(std.Json) pub struct ProjectList { projects: Vec<ListedProject> }
+@derive(std.Json) pub struct ListedProject { id: u64, name: str, status: str, percent: Option<f64>, blocked: bool }
+@derive(std.Json) pub struct Overview { diagnosis: Option<Diagnosis>, summary: Spent }
+@derive(std.Json) pub struct Diagnosis { headline: str }
+@derive(std.Json, Copy) pub struct Spent { points_spent: Option<i64> }
+@derive(std.Json) pub struct FramesTab { downloads: Downloads }
+@derive(std.Json) pub struct Downloads { zip_url: Option<str> }
+
+/// What `POST /projects` takes.
+@derive(std.Json)
+pub struct NewProject {
+    token: str,
+    path: str,
+    archive: str,
+    executable: Option<str>,
+    @std.Json(rename: "type") kind: str,
+    start_frame: i64,
+    end_frame: i64,
+    step_frame: i64,
+    split_tiles: u64,
+    split_samples: u64,
+    compute_method: u64,
+    public_render: bool,
+    public_thumbnail: bool,
+    generate_mp4: bool,
+}
+@derive(std.Json) pub struct NewUpload { name: str, size: u64 }
+
+// ---- sheepit submit ----------------------------------------------------------
+
+/// Sends the parts from `first` up to `last`, four at a time, in one run of curl.
+fn send_parts(site: Website, path: str, started: Started, first: u64, last: u64) needs { Host } fails { Failure, std.sys.IoError } {
+    // Each part goes through a file of its own, because curl cannot send a piece of a file.
+    let folder = own("upload")?
+    std.sys.Fs.remove_tree(folder)?
+    make_own_folder()?
+    std.sys.Fs.create_dir_mode(folder, 0o700)?
+    defer std.sys.Fs.remove_tree(folder) ?? ()
+
+    let source = std.sys.Fs.open(path, .Read)?
+    defer std.sys.Fs.close_quiet(move source)
+    let options: Vec<str> = ["parallel", "parallel-max = 4"]
+    for number in first..last {
+        let part = std.bytes.Bytes.new()
+        while part.len() < started.part_size {
+            let read = std.sys.Fs.read_at(source, number * started.part_size + part.len(), started.part_size - part.len(), mut part)?
+            if read == 0 { break }
+        }
+        let part_file = path_in(folder, "$number")
+        write_private(part_file, part.view_of())?
+        if number > first { options.push("next") }
+        // Sending a part twice is harmless.
+        options.append_cloned(["silent", "show-error", "retry = 2", "max-time = 600", "write-out = \"\\nstatus %{http_code}\\n\"",
+            option("request", "PUT"), option("url", "${API}/project-uploads/${started.token}/parts/$number"),
+            option("user-agent", "sheepit-cli/${VERSION}"), option("header", "Content-Type: application/octet-stream"),
+            option("header", "Expect:"), option("data-binary", "@$part_file")])
+        options.append_cloned(site.options())
+    }
+    let output = curl(options)?
+    let accepted: u64 = 0
+    for line in output.stdout.split("\n") {
+        if line.starts_with("status 2") { accepted = accepted + 1 }
+    }
+    if accepted == last - first { return }
+    if output.status != .Code(0) { fail curl_problem(output) }
+    for line in output.stdout.split("\n") {
+        let refused = try { std.json.decode<ProblemAnswer>(line)? } catch { std.json.Bad { .. } => continue }
+        fail Failure { text: refused.error.message }
+    }
+    fail Failure { text: "the website did not accept the file" }
+}
+
+/// Sends a file and waits for the farm to look inside it. Returns the upload's token too.
+fn upload(mut site: Website, path: str) -> (str, Analysis) needs { Host } fails { Failure, std.sys.IoError } {
+    let file = NewUpload { name: std.path.file_name_in(std.path.host_flavor(), path) ?? path.clone(), size: std.sys.Fs.stat(std.sys.Fs.resolve(path)?)?.len }
+    let started = decoded<Started>(site.call("POST", "/project-uploads", std.json.encode(file))?, "the website")?
+    let sent: u64 = 0
+    while sent < started.parts {
+        progress("Uploading ${100 * sent / started.parts}%")
+        let last = if sent + 4 < started.parts { sent + 4 } else { started.parts }
+        send_parts(site, path, started, sent, last)?
+        sent = last
+    }
+    let _ = site.call("POST", "/project-uploads/${started.token}/complete", "", 300)?
+    loop {
+        let analysis = decoded<Analysis>(site.call("GET", "/project-uploads/${started.token}")?, "the website")?
+        if analysis.status == "finished" {
+            progress("")
+            break (started.token.clone(), analysis)
+        }
+        if analysis.status == "failed" { fail Failure { text: analysis.problem.clone() ?? "the farm could not read the file" } }
+        progress("The farm is checking the file")
+        std.sys.Clock.sleep(std.time.seconds(3))
+        continue()
+    }
+}
+
+/// The one file to render: the wanted one, or the only one.
+pub fn pick_blend(files: Vec<BlendFile>, wanted: Option<str>) -> BlendFile fails { Failure } {
+    let choices: Vec<BlendFile> = []
+    for file in files {
+        if wanted is .Some(path) && file.path != path { continue }
+        choices.push(file.clone())
+    }
+    if choices.len() == 0 { fail Failure { text: "no such .blend in the upload" } }
+    if choices.len() > 1 {
+        let names = [file.path.clone() for file in choices]
+        fail Failure { text: "choose one of the .blend files with --blend: ${joined(names, ", ")}" }
+    }
+    if choices[0].problem is .Some(problem) { fail Failure { text: problem.clone() } }
+    choices[0].clone()
+}
+
+fn submit(path: str, frames: Option<Frames>, wanted: Option<str>, cpu: bool, allow_missing: bool) needs { Host } fails { Failure, std.sys.IoError } {
+    if !std.sys.Fs.exists(path)? { fail Failure { text: "no such file: $path" } }
+    let (site, _) = signed_in()?
+    let rules = decoded<Rules>(site.call("GET", "/project-creation")?, "the website")?
+    if rules.problem is .Some(problem) { fail Failure { text: problem.message.clone() } }
+    if rules.must_render_first {
+        fail Failure { text: "the farm wants 10 frames rendered for others first, run: sheepit earn start" }
+    }
+
+    let (token, analysis) = upload(mut site, path)?
+    let chosen = pick_blend(analysis.files.clone() ?? [], wanted)?
+    let blend = chosen.blend.clone() ?? fail Failure { text: "the farm could not read ${chosen.path}" }
+    let missing = blend.missing_files.clone() ?? []
+    if missing.len() > 0 && !allow_missing {
+        fail Failure { text: "files the scene needs are not in the upload (pack them into the .blend, or use --allow-missing): ${joined(missing, ", ")}" }
+    }
+    if blend.warning is .Some(warning) && warning != "" { std.sys.Stdio.eprintln("Warning: $warning") }
+    let range = match frames {
+        .Some(given) => given,
+        .None => {
+            let .Some(start) = blend.start_frame else { fail Failure { text: "the file does not say which frames to render, use --frames" } }
+            let .Some(end) = blend.end_frame else { fail Failure { text: "the file does not say which frames to render, use --frames" } }
+            Frames { start, end, step: blend.step_frame ?? 1 }
+        },
+    }
+
+    let project = new_project(token, analysis.name.clone() ?? "", chosen.path, blend, range, cpu)
+    let created = decoded<Created>(site.call("POST", "/projects", std.json.encode(project), 300)?, "the website")?
+    let step = if range.step > 1 { " step ${range.step}" } else { "" }
+    say("Project ${created.id} submitted: frames ${range.start}-${range.end}$step.")?
+    say("Get the frames with: sheepit download ${created.id}")?
+}
+
+/// The choices here are the ones the website's own form makes. A still is cut in tiles so many
+/// machines share it, except where the parts could not be joined again.
+pub fn new_project(token: str, archive: str, path: str, blend: Blend, range: Frames, cpu: bool) -> NewProject {
+    let still = range.start == range.end && !(blend.denoising ?? false) && (blend.image_extension.clone() ?? "") != ".exr"
+    let by_samples = (blend.engine.clone() ?? "") == "CYCLES" && !(blend.can_use_tile ?? true)
+    NewProject {
+        token: token.clone(), path: path.clone(), archive: archive.clone(), executable: blend.executable.clone(),
+        kind: if still { "singleframe" } else { "animation" },
+        start_frame: range.start, end_frame: range.end, step_frame: range.step,
+        split_tiles: 1,
+        split_samples: if still && by_samples { 4 } else { 0 },
+        compute_method: if cpu { COMPUTE_CPU } else { COMPUTE_GPU },
+        public_render: true,
+        public_thumbnail: false,
+        generate_mp4: false,
+    }
+}
+
+// ---- sheepit status, download and delete -------------------------------------
+
+/// 7260 -> "2 h 1 min"
+pub fn duration(seconds: u64) -> str {
+    if seconds < 60 { "$seconds s" } else if seconds < 3600 { "${seconds / 60} min" } else { "${seconds / 3600} h ${seconds % 3600 / 60} min" }
+}
+
+pub fn progress_text(project: Project) -> str {
+    let text = "${project.status}, ${project.progress.finished} of ${project.progress.total} parts done"
+    if project.progress.remaining_time is .Some(left) && left > 0.0 && project.status != "rendered" {
+        text.push(", about ${duration(left.to_u64())} left")
+    }
+    text
+}
+
+fn blocked_reason(project: Project) -> Option<str> {
+    let .Some(blocked) = project.warnings.blocked else { return .None }
+    if blocked.reason is .Some(reason) && reason != "" { return .Some(reason.clone()) }
+    .Some("blocked by the farm (code ${blocked.code ?? 0})")
+}
+
+fn account_status() needs { Host } fails { Failure, std.sys.IoError } {
+    let (site, user) = signed_in()?
+    let summary = decoded<Profile>(site.call("GET", "/users/$user/profile")?, "the website")?.summary
+    say("$user: ${thousands(summary.points)} points, ${thousands(summary.rendered_frames)} frames rendered for the farm")?
+    let list = decoded<ProjectList>(site.call("GET", "/users/$user/profile/projects")?, "the website")?
+    for project in list.projects {
+        let percent = if project.percent is .Some(done) { " ${done.to_u64()}%" } else { "" }
+        let blocked = if project.blocked { "  BLOCKED" } else { "" }
+        say("${project.id}  ${project.name}  ${project.status}$percent$blocked")?
+    }
+}
+
+fn project_status(id: u64) needs { Host } fails { Failure, std.sys.IoError } {
+    let (site, _) = signed_in()?
+    let project = decoded<Project>(site.call("GET", "/projects/$id")?, "the website")?
+    say("${project.name}: ${progress_text(project)}")?
+    if blocked_reason(project) is .Some(reason) { say("Blocked: $reason")? }
+    let overview = decoded<Overview>(site.call("GET", "/projects/$id/tab/overview")?, "the website")?
+    if overview.diagnosis is .Some(diagnosis) { say(diagnosis.headline)? }
+    if overview.summary.points_spent is .Some(points) && points != 0 { say("${thousands(points)} points spent")? }
+}
+
+/// A project's name as a folder name that every system accepts.
+pub fn folder_name(name: str) -> str {
+    let safe: str = name.clone()
+    for sign in ["/", "\\", ":", "*", "?", "\"", "<", ">", "|"] { safe = safe.replace(sign, "-") }
+    safe = safe.trim_matches(". ")
+    if safe == "" { "frames" } else { safe }
+}
+
+fn download(id: u64, folder: Option<str>) needs { Host } fails { Failure, std.sys.IoError } {
+    let (site, _) = signed_in()?
+    let (name, url): (str, str) = loop {
+        let project = decoded<Project>(site.call("GET", "/projects/$id")?, "the website")?
+        if blocked_reason(project) is .Some(reason) { fail Failure { text: "the project is blocked: $reason" } }
+        if project.status == "paused" { fail Failure { text: "the project is paused, resume it on the website" } }
+        let text = progress_text(project)
+        if project.status == "rendered" {
+            let tab = decoded<FramesTab>(site.call("GET", "/projects/$id/tab/frames")?, "the website")?
+            if tab.downloads.zip_url is .Some(url) && url != "" { break (project.name.clone(), url.clone()) }
+            text = "Rendered, the farm is packing the frames"
+        }
+        progress(text)
+        std.sys.Clock.sleep(std.time.seconds(20))
+        continue()
+    }
+    progress("")
+
+    let target = folder.clone() ?? folder_name(name)
+    std.sys.Fs.make_dir_all(target)?
+    let archive = path_in(target, ".frames.zip.part")
+    // The address holds a secret token, so it is never printed.
+    fetch(url, archive)?
+    let count = unzip(archive, target)?
+    std.sys.Fs.remove(archive)?
+    say("$count files in ${std.sys.Fs.resolve(target)?}")?
+}
+
+fn delete(id: u64, yes: bool) needs { Host } fails { Failure, std.sys.IoError } {
+    let (site, _) = signed_in()?
+    let name = decoded<Project>(site.call("GET", "/projects/$id")?, "the website")?.name
+    if !yes {
+        if !std.sys.Stdio.is_tty(0) { fail Failure { text: "add --yes to delete without being asked" } }
+        if ask("Delete $name and its frames from the farm? [y/N] ")?.lower() != "y" { fail Failure { text: "not deleted" } }
+    }
+    let _ = site.call("DELETE", "/projects/$id")?
+    say("Deleted $name.")?
+}

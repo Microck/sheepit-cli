@@ -1,11 +1,7 @@
 ---
 title: Install
-description: Get the sheepit command on macOS or Linux.
+description: Get the sheepit command on macOS, Linux, or Windows.
 ---
-
-`sheepit` needs Python 3.9 or later. It has no other dependencies.
-
-On a Mac, `xcode-select --install` provides Python.
 
 ## Install with npm
 
@@ -14,24 +10,38 @@ npm install -g sheepit-cli
 sheepit --version
 ```
 
-The package is `sheepit-cli`. The command is `sheepit`.
+The package is `sheepit-cli`. The command is `sheepit`. npm also installs the program for your system, so do not use `--omit=optional`.
 
 ## Install from GitHub
 
-The whole CLI is one file, so you can also download it without npm.
+Each [release](https://github.com/Microck/sheepit-cli/releases/latest) has an archive per system. It holds the program and the files for the [website login](/docs/login#set-up-the-website-login). Unpack it and put the program in a folder on your `PATH`.
 
-```bash
+```bash tab="macOS"
 mkdir -p ~/.local/bin
-curl -fsSL https://raw.githubusercontent.com/Microck/sheepit-cli/main/sheepit -o ~/.local/bin/sheepit
-chmod +x ~/.local/bin/sheepit
-sheepit --version
+curl -fsSL https://github.com/Microck/sheepit-cli/releases/latest/download/sheepit-darwin-arm64.tar.gz | tar -xz -C ~/.local/bin sheepit
+~/.local/bin/sheepit --version
 ```
 
-If your shell cannot find `sheepit`, add `~/.local/bin` to your `PATH`.
+```bash tab="Linux"
+mkdir -p ~/.local/bin
+curl -fsSL "https://github.com/Microck/sheepit-cli/releases/latest/download/sheepit-linux-$(uname -m | sed 's/x86_64/x64/; s/aarch64/arm64/').tar.gz" | tar -xz -C ~/.local/bin sheepit
+~/.local/bin/sheepit --version
+```
+
+```powershell tab="Windows"
+curl.exe -fsSLO https://github.com/Microck/sheepit-cli/releases/latest/download/sheepit-win32-x64.zip
+Expand-Archive sheepit-win32-x64.zip "$HOME\sheepit"
+& "$HOME\sheepit\sheepit.exe" --version
+```
+
+## What it needs
+
+- `curl`, for every request. macOS and Windows include it.
+- `unzip`, on Linux, to unpack downloaded frames.
 
 ## Files it creates
 
-Everything is in `~/.sheepit`. The first `sheepit earn start` downloads the SheepIt client and a private copy of Java there. That folder also holds the client's cache, which can grow past 1 GB.
+Everything is in the folder `.sheepit` of your home folder, on Windows too. The first `sheepit earn start` downloads the SheepIt client and a private copy of Java there. That folder also holds the client's cache, which can grow past 1 GB.
 
 To remove everything, run `sheepit earn stop`, uninstall the package, and delete `~/.sheepit`.
 

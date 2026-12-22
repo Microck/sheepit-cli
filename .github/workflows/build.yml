@@ -1,0 +1,103 @@
+# Builds and tests the program for every platform, and leaves the npm packages as an artifact.
+# ci.yml and release.yml call it.
+name: build
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  # Without this a program only runs on processors as new as the one that built it.
+  BLOOD_CPU: generic
+
+jobs:
+  unix:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # musl, because it goes into the program: one build then runs on every distribution.
+          # Not on a newer Ubuntu, whose musl only runs on processors from about 2013 on.
+          - { platform: linux-x64, os: ubuntu-24.04, target: x86_64-unknown-linux-musl }
+          - { platform: linux-arm64, os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+          - { platform: darwin-arm64, os: macos-latest, target: arm64-apple-macosx }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/blood
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - run: blood check
+      - run: blood test
+      - run: mkdir -p "bin/$PLATFORM" && blood build sheepit.main --target "${{ matrix.target }}" -o "bin/$PLATFORM/sheepit"
+        env:
+          PLATFORM: ${{ matrix.platform }}
+      - run: node scripts/test-program.mjs "bin/${{ matrix.platform }}/sheepit"
+      - name: It runs on an old processor
+        if: matrix.platform == 'linux-x64'
+        run: sudo apt-get install -y qemu-user && qemu-x86_64 -cpu Nehalem bin/linux-x64/sheepit --version
+      - name: The reference page is up to date
+        if: matrix.platform == 'linux-x64'
+        run: bin/linux-x64/sheepit _reference | diff - docs-site/lib/reference.json
+      # There is no download of the compiler for Windows yet, but it can write a program for it as LLVM code.
+      - name: Write the Windows program as LLVM code
+        if: matrix.platform == 'linux-x64'
+        run: blood build sheepit.main --emit ir --target x86_64-pc-windows-msvc -o windows-ir
+      - uses: actions/upload-artifact@v7
+        if: matrix.platform == 'linux-x64'
+        with:
+          name: windows-ir
+          path: windows-ir
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bin-${{ matrix.platform }}
+          path: bin
+
+  windows:
+    needs: unix
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-ir
+          path: windows-ir
+      - name: Compile
+        shell: pwsh
+        run: |
+          & { windows-ir\bootstrap.ps1 }
+          Set-Location $env:GITHUB_WORKSPACE
+          New-Item -ItemType Directory bin\win32-x64 | Out-Null
+          Copy-Item windows-ir\blood0.exe bin\win32-x64\sheepit.exe
+      - run: node scripts/test-program.mjs bin/win32-x64/sheepit.exe
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bin-win32-x64
+          path: bin
+
+  npm:
+    needs: [unix, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: bin-*
+          path: bin
+          merge-multiple: true
+      - name: Pack
+        run: |
+          node scripts/stage-npm.mjs bin packages
+          mkdir tarballs
+          for package in packages/*; do npm pack --silent --pack-destination tarballs "./$package"; done
+          ls -l tarballs
+      - name: The packed command runs
+        run: |
+          npm install --prefix "$RUNNER_TEMP/try" ./tarballs/microck-sheepit-cli-linux-x64-*.tgz ./tarballs/sheepit-cli-*.tgz
+          "$RUNNER_TEMP/try/node_modules/.bin/sheepit" --version
+      - uses: actions/upload-artifact@v7
+        with:
+          name: npm-tarballs
+          path: tarballs

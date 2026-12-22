@@ -2,7 +2,7 @@
 
 <a href="https://sheepit.micr.dev"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/sheepit-cli-logo-dark.svg"><img src=".github/assets/sheepit-cli-logo-light.svg" width="720" alt="sheepit-cli"></picture></a>
 
-<p>render other people's blender frames on your mac, then have a render farm render your own films.</p>
+<p>render other people's blender frames on your computer, then have a render farm render your own films.</p>
 
   <a href="https://www.npmjs.com/package/sheepit-cli"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/npm/sheepit-cli.svg?variant=secondary&amp;size=xs&amp;logo=false&amp;mode=dark"><img src="https://shieldcn.dev/npm/sheepit-cli.svg?variant=secondary&amp;size=xs&amp;logo=false&amp;mode=light" alt="npm version"></picture></a>
   <a href="https://github.com/Microck/sheepit-cli/actions/workflows/ci.yml"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/github/ci/Microck/sheepit-cli.svg?workflow=ci.yml&amp;branch=main&amp;variant=secondary&amp;size=xs&amp;logo=false&amp;mode=dark"><img src="https://shieldcn.dev/github/ci/Microck/sheepit-cli.svg?workflow=ci.yml&amp;branch=main&amp;variant=secondary&amp;size=xs&amp;logo=false&amp;mode=light" alt="ci status"></picture></a>
@@ -12,7 +12,7 @@
 
 ---
 
-`sheepit` is an unofficial terminal cli for [SheepIt](https://www.sheepit-renderfarm.com), the free render farm for blender. you earn points by rendering frames for others, and spend them when others render yours. the cli does both: it runs the official client on your mac in the background, and it submits, follows and downloads your own projects. it is one python file with no dependencies.
+`sheepit` is an unofficial terminal cli for [SheepIt](https://www.sheepit-renderfarm.com), the free render farm for blender. you earn points by rendering frames for others, and spend them when others render yours. the cli does both: it runs the official client in the background, and it submits, follows and downloads your own projects. it works on macos, linux and windows, and is written in [blood](https://blood-lang.org).
 
 [documentation](https://sheepit.micr.dev/docs) | [npm](https://www.npmjs.com/package/sheepit-cli) | [commands](https://sheepit.micr.dev/docs/commands) | [github](https://github.com/Microck/sheepit-cli)
 
@@ -33,9 +33,14 @@ npm install -g sheepit-cli
 sheepit --version
 ```
 
-needs python 3.9 or newer. submitting and downloading work on macos and linux. earning needs an apple silicon mac. windows is not supported.
+| | earn | submit and download |
+|---|---|---|
+| macos, apple silicon | yes | yes |
+| windows, x86-64 | yes | yes |
+| linux, x86-64 | yes | yes |
+| linux, arm | no, the official client does not run there | yes |
 
-there is no build step, so [the file itself](sheepit) also works on its own. see [install](https://sheepit.micr.dev/docs/install).
+without npm, take the program for your system from the [latest release](https://github.com/Microck/sheepit-cli/releases/latest). see [install](https://sheepit.micr.dev/docs/install).
 
 ## login
 
@@ -46,7 +51,7 @@ SheepIt has two credentials, and you only need the one for the half you use.
 | render key | earning | copy it from your SheepIt account page > edit profile > render keys, then run `sheepit login YOUR_LOGIN` |
 | website login | your own projects | set up galleton once, then run `sheepit login YOUR_LOGIN` |
 
-galleton is a small background service. [the login guide](https://sheepit.micr.dev/docs/login) has the commands for macos and linux. your password is sent to SheepIt once and never saved.
+galleton is a small background service. [the login guide](https://sheepit.micr.dev/docs/login) has the commands for each system. your password is sent to SheepIt once and never saved.
 
 ## earn
 
@@ -59,7 +64,7 @@ sheepit earn night 23:30 08:00   # one night: close heavy apps, earn, reopen the
 
 `earn night` closes Notion, Discord, Spotify and Slack if they are open. choose others with `--apps "Figma,Slack"`, or none with `--apps ""`. it asks them to quit normally, so an app with unsaved work can refuse and stays open.
 
-at the end time, the current frame gets up to 20 minutes to finish before the apps come back. keep the mac plugged in with the lid open.
+at the end time, the current frame gets up to 20 minutes to finish before the apps come back. keep the computer plugged in, with the lid open if it is a laptop.
 
 ## render your own films
 
@@ -90,10 +95,16 @@ the site source is in `docs-site`.
 
 ## development
 
+you need [blood](https://github.com/anomalyco/blood) 0.0.19 and clang 16 or newer.
+
 ```bash
-python3 -m unittest
-python3 docs-site/scripts/gen-reference.py   # after changing a command or flag
+blood check && blood test
+blood build sheepit.main -o sheepit
+node scripts/test-program.mjs ./sheepit                  # tries the program with a stand-in for the client
+./sheepit _reference > docs-site/lib/reference.json      # after changing a command or flag
 ```
+
+blood is new and changes a lot, so the version is pinned in `.github/actions/blood`. there is no download of its compiler for windows yet, so ci has it write the windows program as llvm code on linux and compiles that on windows. https goes through `curl`, because blood's own tls has not been audited.
 
 ## disclaimer
 

@@ -9,20 +9,5 @@ permissions:
   contents: read
 
 jobs:
-  test:
-    runs-on: ${{ matrix.os }}
-    strategy:
-      matrix:
-        include:
-          # The Python a Mac ships with its Xcode tools, and a current one.
-          - { os: macos-latest, python: '3.9' }
-          - { os: ubuntu-latest, python: '3.13' }
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v6
-        with:
-          python-version: ${{ matrix.python }}
-      - run: python3 -m unittest -v
-      - run: ./sheepit --help
-      - run: python3 docs-site/scripts/gen-reference.py --check
-      - run: npm pack --dry-run
+  build:
+    uses: ./.github/workflows/build.yml

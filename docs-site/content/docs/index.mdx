@@ -1,6 +1,6 @@
 ---
 title: sheepit-cli
-description: Earn points on the SheepIt render farm with your Mac, and render your own Blender films with them.
+description: Earn points on the SheepIt render farm with your computer, and render your own Blender films with them.
 ---
 
 [SheepIt](https://www.sheepit-renderfarm.com) is a free render farm for Blender. You render frames for other people and earn points. Then other people's computers render yours.
@@ -18,7 +18,7 @@ sheepit download 1234567
 
 <Cards>
   <Card title="Install" href="/docs/install">
-    One npm package, or one Python file.
+    One npm package, or one program without dependencies.
   </Card>
   <Card title="Log in" href="/docs/login">
     Set up the render key and the website login.
@@ -33,10 +33,14 @@ sheepit download 1234567
 
 ## What runs where
 
-| | Apple Silicon Mac | Linux | Windows |
-| --- | --- | --- | --- |
-| Earn points | yes | no | no |
-| Submit, follow, and download projects | yes | yes | no |
+| | Earn points | Submit, follow, and download projects |
+| --- | --- | --- |
+| macOS on Apple Silicon | yes | yes |
+| Windows on x86-64 | yes | yes |
+| Linux on x86-64 | yes | yes |
+| Linux on ARM | no | yes |
+
+The official SheepIt client does not run on ARM Linux, so earning does not either. There is no build for Intel Macs or for Windows on ARM.
 
 Earning runs the official SheepIt client. `sheepit` starts, watches, and stops that client. It does not replace it.
 

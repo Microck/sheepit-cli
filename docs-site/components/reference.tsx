@@ -8,21 +8,22 @@ interface Argument {
 }
 
 interface Command {
+  name: string;
   usage: string;
   about: string;
   arguments: Argument[];
 }
 
-const commands = reference as Record<string, Command>;
+const commands: Command[] = reference.commands;
 
 /**
  * One command's usage line and argument table. The rows come from
- * `lib/reference.json`, which `scripts/gen-reference.py` reads from the CLI's
- * own parser. The prose around it is written by hand.
+ * `lib/reference.json`, which `sheepit _reference` prints from the CLI's own
+ * parser. The prose around it is written by hand.
  */
 export function Command({ name }: { name: string }) {
-  const command = commands[name];
-  if (!command) throw new Error(`reference.json has no command "${name}". Run scripts/gen-reference.py.`);
+  const command = commands.find((candidate) => candidate.name === name);
+  if (!command) throw new Error(`reference.json has no command "${name}". Write it again with: sheepit _reference`);
 
   return (
     <>

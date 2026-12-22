@@ -32,16 +32,24 @@ Your password is sent to SheepIt once and is not saved.
 
 You need [Go](https://go.dev/doc/install) to build it.
 
-```bash
+```bash tab="macOS, Linux"
 mkdir -p ~/.sheepit/bin && chmod 700 ~/.sheepit
 GOBIN=~/.sheepit/bin go install github.com/Microck/galleton/cmd/galleton@latest
 cp "$(npm root -g)/sheepit-cli/galleton.json" ~/.sheepit/
 ~/.sheepit/bin/galleton init --dir ~/.sheepit/galleton
 ```
 
+```powershell tab="Windows"
+$env:GOBIN = "$HOME\.sheepit\bin"
+mkdir -Force $env:GOBIN
+go install github.com/Microck/galleton/cmd/galleton@latest
+copy "$(npm root -g)\sheepit-cli\galleton.json" "$HOME\.sheepit"
+& "$HOME\.sheepit\bin\galleton.exe" init --dir "$HOME\.sheepit\galleton"
+```
+
 ### Start it
 
-<Tabs items={['macOS', 'Linux']}>
+<Tabs items={['macOS', 'Linux', 'Windows']}>
 <Tab value="macOS">
 
 ```bash
@@ -62,9 +70,18 @@ systemctl --user enable --now sheepit-galleton
 To keep it running while you are logged out, run `loginctl enable-linger`.
 
 </Tab>
+<Tab value="Windows">
+
+This adds a scheduled task that starts Galleton whenever you sign in to Windows:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File "$(npm root -g)\sheepit-cli\sheepit-galleton.ps1"
+```
+
+</Tab>
 </Tabs>
 
-If you installed without npm, download `galleton.json` and the service file from the [repository](https://github.com/Microck/sheepit-cli) instead of copying them.
+If you installed without npm, copy `galleton.json` and the service file from the release archive instead.
 
 ### Log in
 

@@ -1,0 +1,52 @@
+/// docs-site/lib/reference.json, which the reference page of the documentation reads its usage
+/// lines and tables from. It comes from the CLI's own parser, so the two cannot drift.
+///
+///     sheepit _reference > docs-site/lib/reference.json
+///
+/// A Blood package has one entry, which is why this is a command and not a script.
+namespace sheepit
+
+@derive(std.Json)
+pub struct Argument { name: str, value: str, default: str, description: str }
+
+@derive(std.Json)
+pub struct Command { name: str, usage: str, about: str, arguments: Vec<Argument> }
+
+@derive(std.Json)
+pub struct Reference { commands: Vec<Command> }
+
+/// "--memory MEMORY", or the bare name of a positional.
+fn written(argument: Argument) -> str {
+    if !argument.name.starts_with("-") { return argument.name.upper() }
+    if argument.value == "" { argument.name.clone() } else { "${argument.name} ${argument.value}" }
+}
+
+pub fn reference() -> Reference {
+    let spec = cli.describe<Cli>("sheepit")
+    let found: Vec<Command> = []
+    for i in 1..spec.cmds.len() {
+        // A group such as `earn` only holds other commands.
+        if spec.cmds.find_index({ cmd => cmd.parent == i }) is .Some(_) { continue }
+        let parent = spec.cmds[i].parent
+        let name = if parent == 0 { spec.cmds[i].name.clone() } else { "${spec.cmds[parent].name} ${spec.cmds[i].name}" }
+        let arguments: Vec<Argument> = []
+        let usage = "sheepit $name"
+        for arg in spec.args {
+            if arg.cmd != i { continue }
+            let row = Argument { name: arg.field.replace("_", "-"), value: "", default: arg.default.clone() ?? "", description: arg.help.clone() }
+            match arg.form {
+                .Positional => {},
+                .Option { long, .. } => {
+                    row.name = "--$long"
+                    row.value = if arg.value_name == "" { long.upper() } else { arg.value_name.clone() }
+                },
+                .Flag { long, .. } => { row.name = "--$long" },
+            }
+            let required = arg.kind is .One && arg.default is .None
+            usage.push(if required { " ${written(row)}" } else { " [${written(row)}]" })
+            arguments.push(row)
+        }
+        found.push(Command { name, usage, about: spec.cmds[i].help.clone(), arguments })
+    }
+    Reference { commands: found }
+}

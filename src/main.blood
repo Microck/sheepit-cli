@@ -1,0 +1,275 @@
+/// Earn points on the SheepIt render farm and spend them on your own films.
+///
+/// Earning drives the official SheepIt Java client: earn.blood only starts, stops and watches
+/// it. Spending uses the website's own API (/api/v9), in website.blood and projects.blood.
+/// Everything that differs between macOS, Linux and Windows is in platform.blood.
+namespace sheepit
+
+// CI checks that it equals the one in npm/package.json.
+pub const VERSION: str = "0.2.0"
+
+/// An error to show as one line.
+@derive(std.Eq, std.Show)
+pub struct Failure { text: str }
+
+/// What the commands may touch.
+pub bundle Host = { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Tty, std.sys.Signals }
+
+// ---- command line ------------------------------------------------------------
+
+@derive(cli.Command)
+@cli.Command(name: "sheepit", about: "Earn points on the SheepIt render farm and spend them on your own films.")
+pub enum Cli {
+    @cli.Command(help: "save your website login and render key")
+    Login {
+        @cli.Command(positional: true, help: "your SheepIt login") user: Option<str>,
+        @cli.Command(value_name: "FILE", help: "read the website password from a file") password_file: Option<str>,
+        @cli.Command(value_name: "FILE", help: "read the render key from a file") key_file: Option<str>,
+    },
+    @cli.Command(help: "render other people's frames on this computer")
+    Earn { command: Earn },
+    @cli.Command(help: "send a .blend, or a .zip with one, to the farm")
+    Submit {
+        @cli.Command(positional: true, help: "the .blend or .zip") file: str,
+        @cli.Command(help: "5, 1-250 or 1-250:2 (default: what the file says)") frames: Option<Frames>,
+        @cli.Command(value_name: "PATH", help: "which .blend to render, when a .zip holds several") blend: Option<str>,
+        @cli.Command(help: "render on CPUs instead of GPUs") cpu: bool,
+        @cli.Command(help: "submit even if textures are missing") allow_missing: bool,
+    },
+    @cli.Command(help: "show your points and projects, or one project")
+    Status {
+        @cli.Command(positional: true, help: "the number of one project") project: Option<u64>,
+    },
+    @cli.Command(help: "wait for a project to finish and get its frames")
+    Download {
+        @cli.Command(positional: true, help: "the number of the project") project: u64,
+        @cli.Command(positional: true, help: "where to put them (default: the project's name)") folder: Option<str>,
+    },
+    @cli.Command(help: "remove a project from the farm")
+    Delete {
+        @cli.Command(positional: true, help: "the number of the project") project: u64,
+        @cli.Command(help: "do not ask") yes: bool,
+    },
+}
+
+@derive(cli.Command)
+pub enum Earn {
+    @cli.Command(help: "start now, in the background")
+    Start {
+        @cli.Command(default: "8G", help: "most memory a render may use") memory: str,
+    },
+    @cli.Command(help: "close heavy apps, earn between two times, reopen them")
+    Night {
+        @cli.Command(positional: true, help: "for example 23:30") start: Clock,
+        @cli.Command(positional: true, help: "for example 08:00") end: Clock,
+        // Apps that hold a lot of memory while idle.
+        @cli.Command(default: "Notion,Discord,Spotify,Slack", help: "apps to close if open") apps: str,
+        @cli.Command(default: "8G", help: "most memory a render may use") memory: str,
+    },
+    @cli.Command(help: "show what the client is doing")
+    Status,
+    @cli.Command(help: "stop after the current frame")
+    Stop {
+        @cli.Command(help: "drop the current frame") now: bool,
+    },
+}
+
+/// A time of day, as seconds after midnight.
+@derive(Copy, std.Eq, std.Show)
+pub struct Clock { seconds: i64 }
+
+/// "23:30" -> 84600 seconds
+pub fn parse_clock(text: str) -> Option<Clock> {
+    let parts = text.split(":")
+    if parts.len() != 2 || parts[0].len == 0 || parts[0].len > 2 || parts[1].len != 2 { return .None }
+    let .Some(hour) = digits(parts[0]) else { return .None }
+    let .Some(minute) = digits(parts[1]) else { return .None }
+    if hour > 23 || minute > 59 { return .None }
+    .Some(Clock { seconds: hour * 3600 + minute * 60 })
+}
+
+impl cli.Value for Clock {
+    fn kind() -> cli.Kind { .One }
+    fn read(move texts: Vec<str>) -> Self fails { cli.ValueError } {
+        parse_clock(texts[0]) ?? fail cli.ValueError { text: texts[0].clone(), detail: "write times as HH:MM, for example 23:30" }
+    }
+    fn choices() -> Vec<str> { [] }
+}
+
+/// The frames to render: every `step`th one from `start` to `end`.
+@derive(Copy, std.Eq, std.Show)
+pub struct Frames { start: i64, end: i64, step: i64 = 1 }
+
+/// "5" -> 5 to 5, "1-250" -> 1 to 250, "1-250:2" -> 1 to 250 step 2
+pub fn parse_frames(text: str) -> Option<Frames> {
+    let range = text.split("-")
+    if range.len() > 2 { return .None }
+    let .Some(start) = digits(range[0]) else { return .None }
+    if range.len() == 1 { return .Some(Frames { start, end: start }) }
+    let last = range[1].split(":")
+    if last.len() > 2 { return .None }
+    let .Some(end) = digits(last[0]) else { return .None }
+    let step: i64 = 1
+    if last.len() == 2 {
+        let .Some(given) = digits(last[1]) else { return .None }
+        step = given
+    }
+    if end < start || step == 0 { return .None }
+    .Some(Frames { start, end, step })
+}
+
+impl cli.Value for Frames {
+    fn kind() -> cli.Kind { .One }
+    fn read(move texts: Vec<str>) -> Self fails { cli.ValueError } {
+        parse_frames(texts[0]) ?? fail cli.ValueError {
+            text: texts[0].clone(),
+            detail: "write frames as 5, 1-250 or 1-250:2, the first one first",
+        }
+    }
+    fn choices() -> Vec<str> { [] }
+}
+
+/// The number `text` spells with digits alone, without a sign.
+fn digits(text: str) -> Option<i64> {
+    let bytes: [u8] = text
+    if bytes.len == 0 || bytes.len > 9 { return .None }
+    let number: i64 = 0
+    for byte in bytes {
+        if byte < '0' || byte > '9' { return .None }
+        number = number * 10 + (byte - '0').to_i64()
+    }
+    .Some(number)
+}
+
+fn run(command: Cli) needs { Host } fails { Failure, std.sys.IoError } {
+    match command {
+        .Login { user, password_file, key_file } => login(user, password_file, key_file)?,
+        .Earn { command: earning } => match earning {
+            .Start { memory } => earn_start(memory)?,
+            .Night { start, end, apps, memory } => earn_night(start, end, apps, memory)?,
+            .Status => earn_status()?,
+            .Stop { now } => earn_stop(now)?,
+        },
+        .Submit { file, frames, blend, cpu, allow_missing } => submit(file, frames, blend, cpu, allow_missing)?,
+        .Status { project } => match project {
+            .Some(id) => project_status(id)?,
+            .None => account_status()?,
+        },
+        .Download { project, folder } => download(project, folder)?,
+        .Delete { project, yes } => delete(project, yes)?,
+    }
+}
+
+pub fn main() -> u8 needs { Host } {
+    let words: Vec<str> = std.os.args()
+    try {
+        // Three commands for programs, not people: start_worker() runs the first, another
+        // machine's saved_login() the second, over SSH, and the documentation is made from the third.
+        if words.len() == 1 && words[0] == "_work" {
+            work()?
+        } else if words.len() == 1 && words[0] == "_login" {
+            say(saved_login()?)?
+        } else if words.len() == 1 && words[0] == "_reference" {
+            say(std.json.encode_pretty(reference()))?
+        } else {
+            let command: Cli = try { cli.parse_versioned<Cli>("sheepit", VERSION, words)? } catch { u => return cli.report(u) }
+            run(command)?
+        }
+        0
+    } catch {
+        Failure { text } => { progress(""); std.sys.Stdio.eprintln("sheepit: $text"); 1 },
+        std.sys.IoError { kind, path } => { progress(""); std.sys.Stdio.eprintln("sheepit: $path: $kind"); 1 },
+    }
+}
+
+// ---- terminal ----------------------------------------------------------------
+
+fn say(text: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("$text\n")?
+}
+
+/// One line that updates in place; "" clears it. Silent when nobody is watching.
+fn progress(text: str) needs { std.sys.Stdio } {
+    if std.sys.Stdio.is_tty(2) {
+        std.sys.Stdio.write_err_bytes("\r\x1b[K$text") ?? ()
+    }
+}
+
+/// Asks on the terminal and returns the answer without its line ending.
+fn ask(question: str) -> str needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(question)?
+    let answer = std.bytes.Bytes.new()
+    for _ in 0..100 {
+        if std.sys.Stdio.read_in(mut answer)? == 0 || std.text.from_utf8_lossy(answer.view_of()).contains("\n") { break }
+    }
+    std.text.from_utf8_lossy(answer.view_of()).trim()
+}
+
+fn ask_secret(question: str) -> str needs { std.sys.Stdio, std.sys.Tty } fails { std.sys.IoError } {
+    std.text.from_utf8_lossy(std.sys.Tty.prompt_no_echo(question, 4096)?.view_of()).trim()
+}
+
+pub fn joined(parts: Vec<str>, separator: str) -> str {
+    let text: str = ""
+    for i in 0..parts.len() {
+        if i > 0 { text.push(separator) }
+        text.push(parts[i])
+    }
+    text
+}
+
+/// 1234567 -> "1,234,567"
+pub fn thousands(number: i64) -> str {
+    let plain = "$number"
+    let sign: u64 = if number < 0 { 1 } else { 0 }
+    let text: str = ""
+    for i in 0..plain.len {
+        if i > sign && (plain.len - i) % 3 == 0 { text.push(",") }
+        text.push(plain[i..i + 1])
+    }
+    text
+}
+
+// ---- files -------------------------------------------------------------------
+
+fn path_in(folder: str, name: str) -> str { std.path.join_in(std.path.host_flavor(), folder, name) }
+
+/// A path in ~/.sheepit, where everything this program keeps lives.
+///
+/// login-host   on a machine without Galleton: user@host of the one that has it
+/// login-key    SSH key that host accepts for "sheepit _login" and nothing else
+/// galleton/    state of the Galleton daemon that keeps the website login alive
+/// client.conf  login and render key, read by the Java client
+/// earn.json    what the background worker is doing
+/// earn.lock    locked for as long as the worker lives
+/// earn.stop    how the worker is asked to stop
+/// earn.log     output of the Java client
+/// cache/       the client deletes anything it finds here that is not its own
+fn own(name: str) -> str needs { std.sys.Env } fails { Failure } {
+    let home = std.sys.home_dir() ?? fail Failure { text: "no home folder is set" }
+    path_in(path_in(home, ".sheepit"), name)
+}
+
+fn make_own_folder() needs { std.sys.Fs, std.sys.Env } fails { Failure, std.sys.IoError } {
+    let folder = own("")?
+    if !std.sys.Fs.exists(folder)? { std.sys.Fs.create_dir_mode(folder, 0o700)? }
+}
+
+/// Writes a file that only the user can read.
+fn write_private(path: str, bytes: [u8]) needs { std.sys.Fs, std.sys.Env } fails { Failure, std.sys.IoError } {
+    make_own_folder()?
+    let file = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .Truncate, 0o600)?
+    defer std.sys.Fs.close_quiet(move file)
+    std.sys.Fs.write_all(file, bytes)?
+}
+
+fn read_file(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.text.from_utf8_lossy(std.sys.Fs.read(path)?.view_of())
+}
+
+/// Reads JSON from a file or a server. `source` names it if it is not what was expected.
+fn decoded<T: std.Json>(text: str, source: str) -> T fails { Failure } {
+    try { std.json.decode<T>(text)? } catch {
+        bad => fail Failure { text: "$source gave an unexpected answer: ${std.json.Bad.format(bad)}" },
+    }
+}

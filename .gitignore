@@ -1,4 +1,6 @@
-__pycache__/
-.ruff_cache/
+.blood/
+bin/
+packages/
+tarballs/
 node_modules/
 *.tgz
