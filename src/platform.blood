@@ -47,6 +47,13 @@ fn powershell(script: str, value: str = "") -> str needs { std.sys.Env, std.sys.
 
 // ---- archives and Java -------------------------------------------------------
 
+/// Fails where unzip() would, so that nobody waits hours for frames and only then finds out.
+fn check_can_unzip() needs { Host } fails { Failure } {
+    if std.os.target() is .Linux && std.sys.which("unzip", .BinaryOnly) is .None {
+        fail Failure { text: "unpacking the frames needs unzip, so install that first" }
+    }
+}
+
 /// Unpacks a .zip into a folder and returns how many files it held. The macOS and Windows tar
 /// also read .zip files, the Linux one does not.
 fn unzip(archive: str, folder: str) -> u64 needs { std.sys.Env, std.sys.Process } fails { Failure, std.sys.IoError } {

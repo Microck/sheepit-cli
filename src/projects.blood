@@ -247,6 +247,7 @@ pub fn folder_name(name: str) -> str {
 }
 
 fn download(id: u64, folder: Option<str>) needs { Host } fails { Failure, std.sys.IoError } {
+    check_can_unzip()?
     let (site, _) = signed_in()?
     let (name, url): (str, str) = loop {
         let project = decoded<Project>(site.call("GET", "/projects/$id")?, "the website")?

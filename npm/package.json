@@ -1,6 +1,6 @@
 {
   "name": "sheepit-cli",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "unofficial terminal cli for the SheepIt render farm: earn points on macOS, Linux and Windows, submit blender projects and download the frames",
   "license": "MIT",
   "author": "Microck <contact@micr.dev>",
@@ -38,9 +38,9 @@
     "node": ">=18"
   },
   "optionalDependencies": {
-    "@microck/sheepit-cli-darwin-arm64": "0.2.0",
-    "@microck/sheepit-cli-linux-arm64": "0.2.0",
-    "@microck/sheepit-cli-linux-x64": "0.2.0",
-    "@microck/sheepit-cli-win32-x64": "0.2.0"
+    "@microck/sheepit-cli-darwin-arm64": "0.2.1",
+    "@microck/sheepit-cli-linux-arm64": "0.2.1",
+    "@microck/sheepit-cli-linux-x64": "0.2.1",
+    "@microck/sheepit-cli-win32-x64": "0.2.1"
   }
 }

@@ -77,6 +77,12 @@ exit 1
   chmodSync(java, 0o755);
 }
 
+// It says so before it waits for the farm.
+if (process.platform === 'linux') {
+  const { stderr } = spawnSync(program, ['download', '1'], { env: { ...env, PATH: home }, encoding: 'utf8' });
+  assert.match(stderr, /needs unzip/);
+}
+
 // An app to close and reopen.
 let app, appIsOpen;
 if (windows) {
