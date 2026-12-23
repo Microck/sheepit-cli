@@ -6,7 +6,7 @@
 namespace sheepit
 
 // CI checks that it equals the one in npm/package.json.
-pub const VERSION: str = "0.2.1"
+pub const VERSION: str = "0.3.0"
 
 /// An error to show as one line.
 @derive(std.Eq, std.Show)

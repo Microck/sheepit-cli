@@ -5,15 +5,15 @@ namespace sheepit
 
 /// The version to download if the user has none, or an older one, with the checksums from the
 /// galleton.json of that release.
-const GALLETON_VERSION: str = "0.2.0"
+const GALLETON_VERSION: str = "0.2.1"
 
 fn galleton_checksum(system: str) -> str fails { Failure } {
     match system {
-        "linux-amd64" => "63d310aa5cfc2e6a5a6a4e6a6ef573aaaefbce4d233ee7e8c2c7d4291227166a",
-        "linux-arm64" => "634a247aeff95ef5446240b80740e329a8e3a12a7d6d02fae2f638b8e8115ba6",
-        "darwin-arm64" => "6d7982d37936a37a0e4b60fc27924224e2803851c1718b32fc5d9be1fb85ff6f",
-        "windows-amd64" => "13fa9d6e1627742afe81fe38b5cce4b1f840efc1bb033999d18d28609a499d1c",
-        "windows-arm64" => "e2ea6f07c22a010e8dd35fa1528b865694f50c6fcecc7656d1cbbc02cd1601b7",
+        "linux-amd64" => "d3ebabc144b40044ba74c57a6f843d29da8802cdd3f57119b3896d9110104184",
+        "linux-arm64" => "7d39d2a60afdf6aa72fd0f49f0aafc386d0a4f1b6a5313c9dbeec3cfdedb4824",
+        "darwin-arm64" => "fa54d322b03d9ff5d98b5bdda106778e05b903c9ff7b5384a38a548e19bf901b",
+        "windows-amd64" => "26e710159e24a5dc5a7718b157a3d880ab80a9cf41171f3bc5e4b269bfa62009",
+        "windows-arm64" => "5199f225b7720b6d496d5ccde2ff9294c57bbef64b0a95ce32beb994d5160145",
         _ => fail Failure { text: "there is no Galleton for this computer, so it cannot keep a website login" },
     }
 }
