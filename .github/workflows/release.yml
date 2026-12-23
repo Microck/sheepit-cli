@@ -36,7 +36,7 @@ jobs:
           for folder in bin/*; do
             platform=$(basename "$folder")
             chmod +x "$folder"/* # artifacts lose it
-            cp LICENSE galleton.json sheepit-galleton.service sheepit-galleton.plist sheepit-galleton.ps1 "$folder"
+            cp LICENSE "$folder"
             if [ "$platform" = win32-x64 ]; then
               (cd "$folder" && zip -q "../../archives/sheepit-$platform.zip" ./*)
             else

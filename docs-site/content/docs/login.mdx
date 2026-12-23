@@ -24,67 +24,6 @@ The farm checks the key when you start earning.
 
 ## Set up the website login
 
-SheepIt ends a website login after 7 days without a renewal. Galleton is a small background service that renews it every day, so you log in once.
-
-Your password is sent to SheepIt once and is not saved.
-
-### Install Galleton
-
-You need [Go](https://go.dev/doc/install) to build it.
-
-```bash tab="macOS, Linux"
-mkdir -p ~/.sheepit/bin && chmod 700 ~/.sheepit
-GOBIN=~/.sheepit/bin go install github.com/Microck/galleton/cmd/galleton@latest
-cp "$(npm root -g)/sheepit-cli/galleton.json" ~/.sheepit/
-~/.sheepit/bin/galleton init --dir ~/.sheepit/galleton
-```
-
-```powershell tab="Windows"
-$env:GOBIN = "$HOME\.sheepit\bin"
-mkdir -Force $env:GOBIN
-go install github.com/Microck/galleton/cmd/galleton@latest
-copy "$(npm root -g)\sheepit-cli\galleton.json" "$HOME\.sheepit"
-& "$HOME\.sheepit\bin\galleton.exe" init --dir "$HOME\.sheepit\galleton"
-```
-
-### Start it
-
-<Tabs items={['macOS', 'Linux', 'Windows']}>
-<Tab value="macOS">
-
-```bash
-mkdir -p ~/Library/LaunchAgents
-cp "$(npm root -g)/sheepit-cli/sheepit-galleton.plist" ~/Library/LaunchAgents/
-launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/sheepit-galleton.plist
-```
-
-</Tab>
-<Tab value="Linux">
-
-```bash
-mkdir -p ~/.config/systemd/user
-cp "$(npm root -g)/sheepit-cli/sheepit-galleton.service" ~/.config/systemd/user/
-systemctl --user enable --now sheepit-galleton
-```
-
-To keep it running while you are logged out, run `loginctl enable-linger`.
-
-</Tab>
-<Tab value="Windows">
-
-This adds a scheduled task that starts Galleton whenever you sign in to Windows:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File "$(npm root -g)\sheepit-cli\sheepit-galleton.ps1"
-```
-
-</Tab>
-</Tabs>
-
-If you installed without npm, copy `galleton.json` and the service file from the release archive instead.
-
-### Log in
-
 ```bash
 sheepit login YOUR_LOGIN
 sheepit status
@@ -92,7 +31,15 @@ sheepit status
 
 `login` asks for the website password and the render key. Leave either one empty to skip it. `status` then prints your points and projects.
 
+Your password is sent to SheepIt once and is not saved.
+
+### How it stays logged in
+
+SheepIt ends a website login after 7 days without a renewal. [Galleton](https://github.com/Microck/galleton), a small background service, renews it every day. `sheepit login` downloads it, checks the download, and has your system start it when you sign in. It needs no administrator rights. Other programs that use Galleton share the same one.
+
 You need to log in again if you change your SheepIt password, or if Galleton does not run for 7 days in a row.
+
+On Linux, Galleton stops when you log out of the computer. To keep it running, run `loginctl enable-linger`.
 
 ## Log in from a script
 

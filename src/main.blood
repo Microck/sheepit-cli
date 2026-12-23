@@ -236,9 +236,8 @@ fn path_in(folder: str, name: str) -> str { std.path.join_in(std.path.host_flavo
 
 /// A path in ~/.sheepit, where everything this program keeps lives.
 ///
-/// login-host   on a machine without Galleton: user@host of the one that has it
+/// login-host   on a machine that borrows the website login: user@host of the one that has it
 /// login-key    SSH key that host accepts for "sheepit _login" and nothing else
-/// galleton/    state of the Galleton daemon that keeps the website login alive
 /// client.conf  login and render key, read by the Java client
 /// earn.json    what the background worker is doing
 /// earn.lock    locked for as long as the worker lives
@@ -256,9 +255,9 @@ fn make_own_folder() needs { std.sys.Fs, std.sys.Env } fails { Failure, std.sys.
 }
 
 /// Writes a file that only the user can read.
-fn write_private(path: str, bytes: [u8]) needs { std.sys.Fs, std.sys.Env } fails { Failure, std.sys.IoError } {
+fn write_private(path: str, bytes: [u8], mode: u32 = 0o600) needs { std.sys.Fs, std.sys.Env } fails { Failure, std.sys.IoError } {
     make_own_folder()?
-    let file = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .Truncate, 0o600)?
+    let file = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .Truncate, mode)?
     defer std.sys.Fs.close_quiet(move file)
     std.sys.Fs.write_all(file, bytes)?
 }

@@ -49,9 +49,9 @@ SheepIt has two credentials, and you only need the one for the half you use.
 | credential | for | setup |
 |---|---|---|
 | render key | earning | copy it from your SheepIt account page > edit profile > render keys, then run `sheepit login YOUR_LOGIN` |
-| website login | your own projects | set up galleton once, then run `sheepit login YOUR_LOGIN` |
+| website login | your own projects | run `sheepit login YOUR_LOGIN` once |
 
-galleton is a small background service. [the login guide](https://sheepit.micr.dev/docs/login) has the commands for each system. your password is sent to SheepIt once and never saved.
+galleton is a small background service. `sheepit login` sets it up for you, and [the login guide](https://sheepit.micr.dev/docs/login) says how it works. your password is sent to SheepIt once and never saved.
 
 ## earn
 

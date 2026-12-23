@@ -15,25 +15,19 @@ Every request goes through `curl`. Install it with your package manager.
 
 Galleton has no login, or SheepIt no longer accepts it. Run `sheepit login`.
 
-### "Galleton is not set up on this machine"
+### "Galleton, which keeps the website login, did not start"
 
-The website commands need Galleton. [Set it up](/docs/login#set-up-the-website-login), or [borrow the login](/docs/other-machines) of a machine that has it.
+The rest of the message is the reason. Galleton's own log is `daemon.log` in its folder:
 
-### "Galleton is not running"
+| System | Folder |
+| --- | --- |
+| macOS | `~/Library/Application Support/galleton` |
+| Linux | `~/.config/galleton` |
+| Windows | `%AppData%\galleton` |
 
-Restart the service.
+### "This system cannot run Galleton in the background"
 
-```bash tab="macOS"
-launchctl kickstart -k gui/$(id -u)/local.sheepit-galleton
-```
-
-```bash tab="Linux"
-systemctl --user restart sheepit-galleton
-```
-
-```powershell tab="Windows"
-Start-ScheduledTask -TaskName Galleton
-```
+This happens on systems without systemd, for example. Galleton then runs only while you use it. Run a website command such as `sheepit status` at least once every 7 days to stay logged in.
 
 ### "could not get the login from" a host
 
