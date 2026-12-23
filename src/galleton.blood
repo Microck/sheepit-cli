@@ -1,0 +1,117 @@
+/// Galleton, the background service that stores the website login and renews it every day. All
+/// programs of a user share one. `galleton up` finds or starts it, so nobody sets it up by hand.
+/// https://github.com/Microck/galleton#from-any-other-language
+namespace sheepit
+
+/// The version to download if the user has none, or an older one, with the checksums from the
+/// galleton.json of that release.
+const GALLETON_VERSION: str = "0.2.0"
+
+fn galleton_checksum(system: str) -> str fails { Failure } {
+    match system {
+        "linux-amd64" => "63d310aa5cfc2e6a5a6a4e6a6ef573aaaefbce4d233ee7e8c2c7d4291227166a",
+        "linux-arm64" => "634a247aeff95ef5446240b80740e329a8e3a12a7d6d02fae2f638b8e8115ba6",
+        "darwin-arm64" => "6d7982d37936a37a0e4b60fc27924224e2803851c1718b32fc5d9be1fb85ff6f",
+        "windows-amd64" => "13fa9d6e1627742afe81fe38b5cce4b1f840efc1bb033999d18d28609a499d1c",
+        "windows-arm64" => "e2ea6f07c22a010e8dd35fa1528b865694f50c6fcecc7656d1cbbc02cd1601b7",
+        _ => fail Failure { text: "there is no Galleton for this computer, so it cannot keep a website login" },
+    }
+}
+
+/// How the login is renewed.
+///
+/// The site's "remember me" cookie lasts 7 days, and the site hands out a new one whenever it is
+/// used without a live session (those end after about 24 idle minutes). A daily renewal
+/// therefore never runs out.
+const PROVIDER: str = """
+    {"provider": {
+      "name": "sheepit",
+      "kind": "http",
+      "origins": ["https://api.sheepit-renderfarm.com"],
+      "refresh_url": "https://api.sheepit-renderfarm.com/api/v9/session",
+      "refresh_method": "GET",
+      "refresh_headers": {"User-Agent": "sheepit-cli"},
+      "response": {"access_token_pointer": "/user/id"},
+      "protected_cookies": ["REMEMBERME"],
+      "refresh_interval_seconds": 86400,
+      "retry_safe": true
+    }}
+    """
+
+@derive(std.Json) pub struct GalletonAddress { url: str, token_file: str }
+@derive(std.Json) pub struct GalletonHeaders { headers: Map<str, str> }
+@derive(std.Json, Copy) pub struct GalletonSession { revision: i64 }
+
+/// Galleton's program, in the folder that all programs of the user share.
+fn galleton_program() -> str needs { Host } fails { Failure } {
+    let home = std.sys.home_dir() ?? fail Failure { text: "no home folder is set" }
+    let settings = match std.os.target() {
+        .MacOs => path_in(path_in(home, "Library"), "Application Support"),
+        .Windows => std.sys.Env.var("APPDATA") ?? fail Failure { text: "APPDATA is not set" },
+        _ => {
+            let chosen = std.sys.Env.var("XDG_CONFIG_HOME") ?? ""
+            if chosen == "" { path_in(home, ".config") } else { chosen }
+        },
+    }
+    path_in(path_in(path_in(settings, "galleton"), "bin"), if std.os.target() is .Windows { "galleton.exe" } else { "galleton" })
+}
+
+/// Starts Galleton if needed, and downloads it first if the user has none that is new enough.
+fn galleton_up() -> std.sys.Output needs { Host } fails { Failure, std.sys.IoError } {
+    let program = galleton_program()?
+    if std.sys.Fs.exists(program)? {
+        let output = capture(program, ["up", "--min-version", GALLETON_VERSION])?
+        if output.status != .Code(3) { return output }  // 3: it is older than that
+    }
+    let system = match std.os.target() { .MacOs => "darwin", .Windows => "windows", _ => "linux" }
+    let name = "$system-${if std.os.host_cpu() is .Aarch64 { "arm64" } else { "amd64" }}"
+    let checksum = galleton_checksum(name)?
+    let suffix = if std.os.target() is .Windows { ".exe" } else { "" }
+    make_own_folder()?
+    let archive = own("galleton.download")?
+    fetch("https://github.com/Microck/galleton/releases/download/v${GALLETON_VERSION}/galleton-$name$suffix", archive)?
+    let bytes = std.sys.Fs.read(archive)?
+    std.sys.Fs.remove(archive)?
+    let hash = std.crypto.Sha256.new()
+    hash.update(bytes.view_of())
+    if std.enc.hex_str(hash.finish()) != checksum { fail Failure { text: "the Galleton download does not match its checksum" } }
+    // It copies itself to its own folder, so this one goes away again.
+    let downloaded = own("galleton-setup$suffix")?
+    write_private(downloaded, bytes.view_of(), 0o700)?
+    let output = capture(downloaded, ["up"])?
+    std.sys.Fs.remove(downloaded)?
+    output
+}
+
+pub struct Galleton { url: str, token: str }
+
+/// The running Galleton, which knows how to renew a SheepIt login.
+fn open_galleton() -> Galleton needs { Host } fails { Failure, std.sys.IoError } {
+    let output = galleton_up()?
+    if output.status != .Code(0) { fail Failure { text: "Galleton, which keeps the website login, did not start: ${output.stderr.trim()}" } }
+    let address = decoded<GalletonAddress>(output.stdout, "Galleton")?
+    let service = Galleton { url: address.url, token: read_file(address.token_file)?.trim() }
+    let _ = service.call("PUT", "/providers/sheepit", PROVIDER)?  // changes nothing if it is known
+    service
+}
+
+/// Nothing when Galleton knows no such login.
+fn Galleton.call(service: Galleton, method: str, path: str, body: str = "") -> Option<str> needs { Host } fails { Failure, std.sys.IoError } {
+    let options: Vec<str> = [option("header", "Authorization: Bearer ${service.token}"), option("noproxy", "*")]
+    add_json(mut options, body)
+    let reply = request(method, "${service.url}/v1$path", options, 60)?
+    if reply.status < 300 { return .Some(reply.body) }
+    let problem = decoded<ProblemAnswer>(reply.body, "Galleton")?.error
+    if problem.code == "not_found" { return .None }
+    fail Failure { text: "the saved login needs attention: ${problem.message} Try: sheepit login" }
+}
+
+/// Has the system start Galleton from now on. Without that it only runs while it is used, and the
+/// login ends after 7 days without a renewal.
+fn keep_galleton_running() needs { Host } fails { Failure, std.sys.IoError } {
+    let program = galleton_program()?
+    if capture(program, ["service", "status"])?.stdout.contains("true") { return }
+    if capture(program, ["service", "install"])?.status != .Code(0) {
+        say("This system cannot run Galleton in the background. Use sheepit at least once a week, or you have to log in again.")?
+    }
+}

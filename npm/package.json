@@ -17,11 +17,7 @@
     "sheepit": "cli.cjs"
   },
   "files": [
-    "cli.cjs",
-    "galleton.json",
-    "sheepit-galleton.service",
-    "sheepit-galleton.plist",
-    "sheepit-galleton.ps1"
+    "cli.cjs"
   ],
   "keywords": [
     "sheepit",

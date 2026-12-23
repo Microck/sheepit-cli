@@ -8,7 +8,7 @@
 // Usage: node scripts/test-program.mjs PROGRAM
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -18,7 +18,7 @@ const windows = process.platform === 'win32';
 const mac = process.platform === 'darwin';
 const home = mkdtempSync(path.join(os.tmpdir(), 'sheepit-test-'));
 const own = (...parts) => path.join(home, '.sheepit', ...parts);
-const env = { ...process.env, HOME: home, USERPROFILE: home, DISPLAY: process.env.DISPLAY ?? ':0' };
+const env = { ...process.env, HOME: home, USERPROFILE: home, DISPLAY: process.env.DISPLAY ?? ':0', XDG_CONFIG_HOME: path.join(home, '.config'), APPDATA: path.join(home, 'AppData') };
 
 function sheepit(...words) {
   const { status, stdout, stderr } = spawnSync(program, words, { env, encoding: 'utf8', timeout: 180_000 });
@@ -38,7 +38,27 @@ async function until(what, holds) {
 const { version } = JSON.parse(readFileSync('npm/package.json', 'utf8'));
 assert.equal(sheepit('--version').said, version);
 assert.equal(sheepit('earn', 'night', '25:00', '08:00').status, 2);
-assert.match(sheepit('status').said, /Galleton is not set up/);
+assert.match(sheepit('status').said, /not logged in/);
+
+// The website login, up to where an account would be needed. An older Galleton makes sheepit
+// download the real one.
+const galletonFolder = path.join(mac ? path.join(home, 'Library/Application Support') : windows ? env.APPDATA : env.XDG_CONFIG_HOME, 'galleton');
+const galleton = path.join(galletonFolder, 'bin', windows ? 'galleton.exe' : 'galleton');
+assert.ok(!existsSync(galletonFolder), 'only a login needs Galleton');
+mkdirSync(path.dirname(galleton), { recursive: true, mode: 0o700 });
+if (windows) {
+  writeFileSync(path.join(home, 'old.c'), 'int main(void) { return 3; }\n');
+  execFileSync('clang', [path.join(home, 'old.c'), '-o', galleton], { stdio: 'inherit' });
+} else writeFileSync(galleton, '#!/bin/sh\nexit 3\n', { mode: 0o700 });
+assert.match(sheepit('status').said, /not logged in/);
+const askGalleton = (words, input = '') => execFileSync(galleton, words, { env, input, encoding: 'utf8' });
+assert.match(askGalleton(['providers']), /"sheepit"/);
+assert.deepEqual(readdirSync(own()), [], 'the download was left behind');
+// Paused, so that this made-up login is not sent to the website.
+askGalleton(['pause', '--seconds', '3600', 'sheepit']);
+askGalleton(['connect', 'sheepit'], JSON.stringify({ provider: 'sheepit', cookie_origin: 'https://api.sheepit-renderfarm.com', set_cookies: ['REMEMBERME=made-up; Path=/; Max-Age=604800; Secure; HttpOnly'] }));
+assert.equal(sheepit('_login').said, 'REMEMBERME=made-up');
+askGalleton(['shutdown']);
 assert.equal(sheepit('earn', 'status').said, 'Not earning.');
 
 if (process.platform === 'linux' && process.arch === 'arm64') {

@@ -6,8 +6,6 @@ namespace sheepit
 
 pub const SITE: str = "https://api.sheepit-renderfarm.com"
 pub const API: str = "${SITE}/api/v9"
-pub const LOGIN_HELP: str = "https://sheepit.micr.dev/docs/login"
-pub const GALLETON: str = "http://127.0.0.1:8771/v1/sessions/sheepit"
 pub const LOGIN_COOKIE: str = "REMEMBERME"
 pub const LOGGED_OUT: str = "not logged in to the website, run: sheepit login"
 
@@ -105,31 +103,6 @@ fn fetch(url: str, target: str) needs { std.sys.Process, std.sys.Stdio } fails {
 
 @derive(std.Json) pub struct Problem { code: str = "", message: str }
 @derive(std.Json) pub struct ProblemAnswer { error: Problem }
-@derive(std.Json) pub struct GalletonHeaders { headers: Map<str, str> }
-@derive(std.Json, Copy) pub struct GalletonSession { revision: i64 }
-
-/// Asks the Galleton daemon, which stores the website login and renews it every day. Nothing
-/// when it knows no such login.
-///
-/// The site's "remember me" cookie lasts 7 days, and the site hands out a new one whenever it is
-/// used without a live session (those end after about 24 idle minutes). A daily renewal
-/// therefore never runs out. See galleton.json for the renewal itself.
-fn galleton(method: str, action: str, body: str) -> Option<str> needs { Host } fails { Failure, std.sys.IoError } {
-    let token_file = own("galleton/api.token")?
-    if !std.sys.Fs.exists(token_file)? {
-        fail Failure { text: "Galleton is not set up on this machine, see ${LOGIN_HELP}" }
-    }
-    let options: Vec<str> = [option("header", "Authorization: Bearer ${read_file(token_file)?.trim()}"), option("noproxy", "*")]
-    add_json(mut options, body)
-    let reply = try { request(method, "${GALLETON}$action", options, 60)? } catch {
-        Failure { .. } => fail Failure { text: "Galleton is not running, see ${LOGIN_HELP}" },
-        _ => ?,
-    }
-    if reply.status < 300 { return .Some(reply.body) }
-    let problem = decoded<ProblemAnswer>(reply.body, "Galleton")?.error
-    if problem.code == "not_found" { return .None }
-    fail Failure { text: "the saved login needs attention: ${problem.message} Try: sheepit login" }
-}
 
 /// The cookie that signs in to the website, as a Cookie header.
 fn saved_login() -> str needs { Host } fails { Failure, std.sys.IoError } {
@@ -145,7 +118,9 @@ fn saved_login() -> str needs { Host } fails { Failure, std.sys.IoError } {
         }
         return answer.stdout.trim()
     }
-    if galleton("POST", "/headers", "{\"url\":\"${API}/session\"}")? is .Some(answer) {
+    // Without Galleton there is no login, and no reason to download it.
+    if !std.sys.Fs.exists(galleton_program()?)? { fail Failure { text: LOGGED_OUT } }
+    if open_galleton()?.call("POST", "/sessions/sheepit/headers", "{\"url\":\"${API}/session\"}")? is .Some(answer) {
         for cookie in (decoded<GalletonHeaders>(answer, "Galleton")?.headers.get("Cookie") ?? "").split("; ") {
             // Only the login itself: the short session next to it belongs to Galleton.
             if cookie.starts_with("${LOGIN_COOKIE}=") { return cookie.clone() }
@@ -248,8 +223,9 @@ fn login_to_website(user: str, password: str) needs { Host } fails { Failure, st
     if std.sys.Fs.exists(host_file)? {
         fail Failure { text: "this machine uses the login of ${read_file(host_file)?.trim()}, so log in there" }
     }
-    // First, so that a missing Galleton is found before the password is sent.
-    let known = galleton("GET", "", "")?
+    // First, so that a problem with Galleton is found before the password is sent.
+    let galleton = open_galleton()?
+    let known = galleton.call("GET", "/sessions/sheepit")?
     let site = Website {}
     let _ = site.start()?
     let answer = site.send("POST", "/session", std.json.encode(Credentials { login: user.clone(), password: password.clone() }), 60)?
@@ -259,9 +235,10 @@ fn login_to_website(user: str, password: str) needs { Host } fails { Failure, st
         login.replace = .Some(true)
         login.expected_revision = .Some(decoded<GalletonSession>(session, "Galleton")?.revision)
     }
-    let _ = galleton("PUT", "", std.json.encode(login))?
+    let _ = galleton.call("PUT", "/sessions/sheepit", std.json.encode(login))?
     // Proves that renewal works, today rather than next week.
-    let _ = galleton("POST", "/refresh", "{}")?
+    let _ = galleton.call("POST", "/sessions/sheepit/refresh", "{}")?
+    keep_galleton_running()?
 }
 
 @derive(std.Json) pub struct Credentials { login: str, password: str }

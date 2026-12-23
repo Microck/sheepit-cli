@@ -14,7 +14,7 @@ The package is `sheepit-cli`. The command is `sheepit`. npm also installs the pr
 
 ## Install from GitHub
 
-Each [release](https://github.com/Microck/sheepit-cli/releases/latest) has an archive per system. It holds the program and the files for the [website login](/docs/login#set-up-the-website-login). Unpack it and put the program in a folder on your `PATH`.
+Each [release](https://github.com/Microck/sheepit-cli/releases/latest) has an archive per system. Unpack it and put the program in a folder on your `PATH`.
 
 ```bash tab="macOS"
 mkdir -p ~/.local/bin
@@ -43,6 +43,14 @@ Expand-Archive sheepit-win32-x64.zip "$HOME\sheepit"
 
 Everything is in the folder `.sheepit` of your home folder, on Windows too. The first `sheepit earn start` downloads the SheepIt client and a private copy of Java there. That folder also holds the client's cache, which can grow past 1 GB.
 
-To remove everything, run `sheepit earn stop`, uninstall the package, and delete `~/.sheepit`.
+The website login is kept by [Galleton](/docs/login#how-it-stays-logged-in), which has its own folder and may serve other programs too.
+
+To remove everything, run `sheepit earn stop`, uninstall the package, and delete `~/.sheepit`. If no other program uses Galleton, also run `galleton service remove` and `galleton shutdown`, then delete its folder. The command is in `bin` inside that folder:
+
+| System | Folder |
+| --- | --- |
+| macOS | `~/Library/Application Support/galleton` |
+| Linux | `~/.config/galleton` |
+| Windows | `%AppData%\galleton` |
 
 Next, [log in](/docs/login).
