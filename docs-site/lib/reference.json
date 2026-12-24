@@ -91,7 +91,7 @@
     {
       "name": "submit",
       "usage": "sheepit submit FILE [--frames FRAMES] [--blend PATH] [--cpu] [--allow-missing]",
-      "about": "send a .blend, or a .zip with one, to the farm",
+      "about": "send a .blend, or a .zip with one, to the farm; submit an animation once with all its frames (up to 3,000), not in parts",
       "arguments": [
         {
           "name": "file",

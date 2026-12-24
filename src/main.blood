@@ -6,7 +6,7 @@
 namespace sheepit
 
 // CI checks that it equals the one in npm/package.json.
-pub const VERSION: str = "0.3.0"
+pub const VERSION: str = "0.3.1"
 
 /// An error to show as one line.
 @derive(std.Eq, std.Show)
@@ -28,7 +28,7 @@ pub enum Cli {
     },
     @cli.Command(help: "render other people's frames on this computer")
     Earn { command: Earn },
-    @cli.Command(help: "send a .blend, or a .zip with one, to the farm")
+    @cli.Command(help: "send a .blend, or a .zip with one, to the farm; submit an animation once with all its frames (up to 3,000), not in parts")
     Submit {
         @cli.Command(positional: true, help: "the .blend or .zip") file: str,
         @cli.Command(help: "5, 1-250 or 1-250:2 (default: what the file says)") frames: Option<Frames>,
@@ -243,6 +243,7 @@ fn path_in(folder: str, name: str) -> str { std.path.join_in(std.path.host_flavo
 /// earn.lock    locked for as long as the worker lives
 /// earn.stop    how the worker is asked to stop
 /// earn.log     output of the Java client
+/// upload-*/    the parts of a file that a submit is sending
 /// cache/       the client deletes anything it finds here that is not its own
 fn own(name: str) -> str needs { std.sys.Env } fails { Failure } {
     let home = std.sys.home_dir() ?? fail Failure { text: "no home folder is set" }

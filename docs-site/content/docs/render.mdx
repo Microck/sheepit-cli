@@ -36,6 +36,14 @@ Without `--frames`, `sheepit` uses the range saved in the file. The option accep
 
 A single frame is split into parts when the scene allows it, so several machines can share it.
 
+### Submit an animation once
+
+Submit all the frames of a .blend as one project. The farm hands out the frames one by one to many computers, so splitting them into several projects does not make them render sooner. It can make them wait, because SheepIt renders at most 3 of your projects at once, and only 1 when the farm is very busy.
+
+Split the frames only when there are more than 3,000. That does not help with the 2 GB limit, because every project gets the whole file: make the .blend smaller, or divide it into several. Shots in separate .blend files need a project each, because a project renders one .blend.
+
+If you already have unfinished projects, `sheepit submit` prints a warning about this and continues.
+
 Projects render on GPUs. To use CPUs, add `--cpu`.
 
 ## Follow it

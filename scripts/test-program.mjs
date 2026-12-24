@@ -3,12 +3,13 @@
 // worker, and closing and reopening an app. `blood test` covers the rest, but not on Windows.
 //
 // A stand-in takes the place of Java and answers like the farm's client, so nothing is rendered
-// and no account is needed. The client itself is still downloaded.
+// and no account is needed. The client itself is still downloaded. Another stand-in takes the
+// place of curl and answers like the website.
 //
 // Usage: node scripts/test-program.mjs PROGRAM
 import assert from 'node:assert/strict';
-import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, utimesSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -35,6 +36,76 @@ async function until(what, holds) {
   throw new Error(`never happened: ${what}\n${existsSync(own('earn.json')) ? readFileSync(own('earn.json'), 'utf8') : ''}`);
 }
 
+// Three submits at the same time must each send their own file, whole.
+async function submitSeveralAtOnce() {
+  const bin = path.join(home, 'bin');
+  const received = path.join(home, 'received');
+  mkdirSync(bin);
+  mkdirSync(received);
+  // Every upload has 10 parts of 1,000 bytes. A part is read late, so that the submits overlap.
+  writeFileSync(path.join(bin, 'curl'), `#!/usr/bin/env node
+const fs = require('fs');
+const config = fs.readFileSync(0, 'utf8');
+if (!config.includes('\\nurl = "https://api.sheepit-renderfarm.com/')) {
+  const { status, stdout, stderr } = require('child_process').spawnSync('curl', process.argv.slice(2), { input: config, env: { ...process.env, PATH: process.env.REAL_PATH } });
+  process.stdout.write(stdout);
+  process.stderr.write(stderr);
+  process.exitCode = status;
+} else for (const request of config.split(/^next$/m)) {
+  const value = (name) => JSON.parse(request.match(new RegExp('^' + name + ' = (".*")$', 'm'))?.[1] ?? '""');
+  const [, route] = value('url').split('/api/v9');
+  const [, uploads, token, , number] = route.split('/');
+  const method = value('request');
+  if (method === 'PUT') {
+    setTimeout(() => {
+      try {
+        fs.writeFileSync(${JSON.stringify(received)} + '/' + token + '.' + number, fs.readFileSync(value('data-binary').slice(1)));
+        console.log('\\nstatus 200');
+      } catch (error) { console.error(error.message); process.exitCode = 26; }
+    }, 300);
+    continue;
+  }
+  const blend = { path: 'film.blend', problem: null, blend: { start_frame: 1, end_frame: 1 } };
+  const answer = route === '/session' ? { csrf_token: 'x', user: { id: 'someone' } }
+    : route === '/project-creation' ? { problem: null, must_render_first: false }
+    : route === '/users/someone/profile/projects' && !process.env.LIST_FAILS ? { projects: [{ id: 1, name: 'a', status: 'waiting', percent: 0, blocked: false }, { id: 2, name: 'b', status: 'rendered', percent: null, blocked: false }] }
+    : route === '/project-uploads' ? { token: JSON.parse(value('data-raw')).name, part_size: 1000, parts: 10 }
+    : route === '/projects' ? { id: 3 }
+    : uploads === 'project-uploads' ? { status: 'finished', problem: null, name: token, files: [blend] }
+    : null;
+  process.stdout.write('HTTP/1.1 ' + (answer ? 200 : 404) + ' x\\r\\n\\r\\n' + JSON.stringify(answer ?? { error: { message: 'unexpected ' + route } }));
+}
+`, { mode: 0o755 });
+
+  // What a killed submit left two days ago goes away, what one is using now stays.
+  const twoDaysAgo = Date.now() / 1000 - 2 * 86_400;
+  mkdirSync(own('upload-old'));
+  writeFileSync(own('upload-old', '0'), 'x');
+  utimesSync(own('upload-old'), twoDaysAgo, twoDaysAgo);
+  mkdirSync(own('upload-in-use'));
+
+  const films = ['a', 'b', 'c'];
+  const results = await Promise.all(films.map((film) => {
+    const file = path.join(home, `${film}.blend`);
+    writeFileSync(file, film.repeat(10_000));
+    return new Promise((resolve) => {
+      execFile(program, ['submit', file], { env: { ...env, PATH: `${bin}:${env.PATH}`, REAL_PATH: env.PATH, ...(film === 'c' && { LIST_FAILS: '1' }) }, timeout: 60_000 }, (error, stdout, stderr) => resolve({ error, stdout, stderr }));
+    });
+  }));
+  for (const [i, film] of films.entries()) {
+    console.log(`> sheepit submit ${film}.blend\n${results[i].stdout}${results[i].stderr}`);
+  }
+  for (const [i, film] of films.entries()) {
+    assert.equal(results[i].error, null);
+    // Without the list of projects there is no warning, but the submit goes on.
+    if (film === 'c') assert.equal(results[i].stderr, '');
+    else assert.match(results[i].stderr, /on the farm: 1\. /);
+    const sent = Array.from({ length: 10 }, (_, part) => readFileSync(path.join(received, `${film}.blend.${part}`), 'utf8')).join('');
+    assert.ok(sent === film.repeat(10_000), `${film}.blend arrived with other bytes`);
+  }
+  assert.deepEqual(readdirSync(own()).filter((name) => name.startsWith('upload')), ['upload-in-use']);
+}
+
 const { version } = JSON.parse(readFileSync('npm/package.json', 'utf8'));
 assert.equal(sheepit('--version').said, version);
 assert.equal(sheepit('earn', 'night', '25:00', '08:00').status, 2);
@@ -58,6 +129,7 @@ assert.deepEqual(readdirSync(own()), [], 'the download was left behind');
 askGalleton(['pause', '--seconds', '3600', 'sheepit']);
 askGalleton(['connect', 'sheepit'], JSON.stringify({ provider: 'sheepit', cookie_origin: 'https://api.sheepit-renderfarm.com', set_cookies: ['REMEMBERME=made-up; Path=/; Max-Age=604800; Secure; HttpOnly'] }));
 assert.equal(sheepit('_login').said, 'REMEMBERME=made-up');
+if (!windows) await submitSeveralAtOnce(); // a script cannot take the place of curl.exe
 askGalleton(['shutdown']);
 assert.equal(sheepit('earn', 'status').said, 'Not earning.');
 
