@@ -75,6 +75,8 @@ sheepit download 1234567                   # waits until it is done, then saves 
 sheepit delete 1234567
 ```
 
+submit an animation once, with all its frames. the farm shares the frames out by itself and renders at most 3 of your projects at once, so splitting it into parts doesn't make it render sooner and can make it wait. over 3,000 frames, you do have to split it.
+
 pack textures into the `.blend` first (file > external data > pack resources), or submit a `.zip` of the project folder. `submit` stops if a file is missing.
 
 **your `.blend` goes to strangers' computers**, because that is how the farm works. SheepIt may also show its thumbnails publicly.

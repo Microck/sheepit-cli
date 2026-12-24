@@ -61,12 +61,25 @@ pub struct NewProject {
 
 // ---- sheepit submit ----------------------------------------------------------
 
+/// Removes what a killed submit left behind. Another submit may be running, but it makes its
+/// folder again for every four parts, so one that is a day old belongs to nobody.
+fn remove_old_uploads() needs { Host } fails { Failure, std.sys.IoError } {
+    let day_ago = std.sys.Clock.wall().ns - DAY * 1_000_000_000
+    for entry in std.sys.Fs.list(own("")?)? {
+        if !entry.name.starts_with("upload") { continue }
+        let folder = own(entry.name)?
+        // Another submit may remove it first.
+        let found = std.sys.Fs.stat(folder) ?? continue
+        if found.modified.ns < day_ago { std.sys.Fs.remove_tree(folder) ?? () }
+    }
+}
+
 /// Sends the parts from `first` up to `last`, four at a time, in one run of curl.
 fn send_parts(site: Website, path: str, started: Started, first: u64, last: u64) needs { Host } fails { Failure, std.sys.IoError } {
-    // Each part goes through a file of its own, because curl cannot send a piece of a file.
-    let folder = own("upload")?
+    // Each part goes through a file of its own, because curl cannot send a piece of a file. The
+    // folder is this process's alone, because several submits may run at once.
+    let folder = own("upload-${std.sys.Process.pid()}")?
     std.sys.Fs.remove_tree(folder)?
-    make_own_folder()?
     std.sys.Fs.create_dir_mode(folder, 0o700)?
     defer std.sys.Fs.remove_tree(folder) ?? ()
 
@@ -107,6 +120,8 @@ fn send_parts(site: Website, path: str, started: Started, first: u64, last: u64)
 fn upload(mut site: Website, path: str) -> (str, Analysis) needs { Host } fails { Failure, std.sys.IoError } {
     let file = NewUpload { name: std.path.file_name_in(std.path.host_flavor(), path) ?? path.clone(), size: std.sys.Fs.stat(std.sys.Fs.resolve(path)?)?.len }
     let started = decoded<Started>(site.call("POST", "/project-uploads", std.json.encode(file))?, "the website")?
+    make_own_folder()?
+    remove_old_uploads()?
     let sent: u64 = 0
     while sent < started.parts {
         progress("Uploading ${100 * sent / started.parts}%")
@@ -144,13 +159,29 @@ pub fn pick_blend(files: Vec<BlendFile>, wanted: Option<str>) -> BlendFile fails
     choices[0].clone()
 }
 
+fn unfinished_projects(mut site: Website, user: str) -> u64 needs { Host } fails { Failure, std.sys.IoError } {
+    let count: u64 = 0
+    // Not for long, because the submit waits for it.
+    for project in decoded<ProjectList>(site.call("GET", "/users/$user/profile/projects", "", 10)?, "the website")?.projects {
+        if project.status != "rendered" { count = count + 1 }
+    }
+    count
+}
+
 fn submit(path: str, frames: Option<Frames>, wanted: Option<str>, cpu: bool, allow_missing: bool) needs { Host } fails { Failure, std.sys.IoError } {
     if !std.sys.Fs.exists(path)? { fail Failure { text: "no such file: $path" } }
-    let (site, _) = signed_in()?
+    let (site, user) = signed_in()?
     let rules = decoded<Rules>(site.call("GET", "/project-creation")?, "the website")?
     if rules.problem is .Some(problem) { fail Failure { text: problem.message.clone() } }
     if rules.must_render_first {
         fail Failure { text: "the farm wants 10 frames rendered for others first, run: sheepit earn start" }
+    }
+    let unfinished = try { unfinished_projects(mut site, user)? } catch {
+        // Only a warning depends on it.
+        Failure { .. } | std.sys.IoError { .. } => 0,
+    }
+    if unfinished > 0 {
+        std.sys.Stdio.eprintln("Warning: unfinished projects you already have on the farm: $unfinished. It renders at most 3 of yours at once. Do not split an animation into several projects: submit it once with all its frames (up to 3,000), and the farm shares them out itself.")
     }
 
     let (token, analysis) = upload(mut site, path)?
