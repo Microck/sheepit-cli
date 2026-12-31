@@ -46,13 +46,13 @@ if (windows) {
   // Windows only starts a real .exe from the fixed path, so this forwards to node.
   writeFileSync(path.join(home, 'fake-curl.c'), `
     #include <stdlib.h>
-    #include <unistd.h>
+    #include <process.h>
     int main(int count, char **words) {
       char **through = malloc((count + 2) * sizeof(char *));
       through[0] = "node"; through[1] = "${fakeCurl.replaceAll('\\', '/')}.js";
       for (int i = 1; i < count; i++) through[i + 1] = words[i];
       through[count + 1] = NULL;
-      execvp("node", through);
+      _execvp("node", (const char *const *)through);
       return 1;
     }`);
   execFileSync('clang', [path.join(home, 'fake-curl.c'), '-o', fakeCurl], { stdio: 'inherit' });
