@@ -118,14 +118,18 @@ fn add_json(mut options: Vec<str>, body: str) {
 
 /// Saves a download, with curl's own progress bar if someone is watching. `from_the_farm` says
 /// that the address belongs to the farm, which wants the browser look; the one other download,
-/// Galleton from GitHub, gets none.
+/// Galleton from GitHub, goes through the system's curl and needs no download of one.
 fn fetch(url: str, target: str, from_the_farm: bool = true) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Failure, std.sys.IoError } {
     let watching = std.sys.Stdio.is_tty(2)
     let options: Vec<str> = ["fail", "location", if watching { "progress-bar" } else { "silent\nshow-error" }]
-    if from_the_farm { options.append_cloned(impersonation()) }
+    let program = "curl"
+    if from_the_farm {
+        options.append_cloned(impersonation())
+        program = curl_program()?
+    }
     options.push(option("url", url))
     options.push(option("output", target))
-    let output = curl(curl_program()?, options, watching)?
+    let output = curl(program, options, watching)?
     if output.status != .Code(0) { fail curl_problem(output) }
 }
 

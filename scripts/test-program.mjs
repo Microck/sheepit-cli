@@ -42,7 +42,22 @@ async function until(what, holds) {
 // anyone else, such as the Galleton download, go to the system's curl.
 const fakeCurl = own('curl', windows ? 'curl-impersonate.exe' : 'curl-impersonate');
 mkdirSync(path.dirname(fakeCurl), { recursive: true });
-writeFileSync(fakeCurl, `#!/usr/bin/env node
+if (windows) {
+  // Windows only starts a real .exe from the fixed path, so this forwards to node.
+  writeFileSync(path.join(home, 'fake-curl.c'), `
+    #include <stdlib.h>
+    #include <unistd.h>
+    int main(int count, char **words) {
+      char **through = malloc((count + 2) * sizeof(char *));
+      through[0] = "node"; through[1] = "${fakeCurl.replaceAll('\\', '/')}.js";
+      for (int i = 1; i < count; i++) through[i + 1] = words[i];
+      through[count + 1] = NULL;
+      execvp("node", through);
+      return 1;
+    }`);
+  execFileSync('clang', [path.join(home, 'fake-curl.c'), '-o', fakeCurl], { stdio: 'inherit' });
+}
+writeFileSync(`${fakeCurl}${windows ? '.js' : ''}`, `#!/usr/bin/env node
 const fs = require('fs');
 const config = fs.readFileSync(0, 'utf8');
 if (!config.includes('\\nurl = "https://api.sheepit-renderfarm.com/')) {
