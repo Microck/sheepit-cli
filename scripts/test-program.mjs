@@ -43,23 +43,39 @@ async function until(what, holds) {
 const fakeCurl = own('curl', windows ? 'curl-impersonate.exe' : 'curl-impersonate');
 mkdirSync(path.dirname(fakeCurl), { recursive: true });
 if (windows) {
-  // Windows only starts a real .exe from the fixed path, so this forwards to node.
+  // Windows only starts a real .exe from the fixed path, and its exec replaces nothing: this
+  // reads the config itself, parks it in a file and runs node on the script through _spawnvp.
+  const script = `${fakeCurl}.js`;
+  const cPath = fakeCurl.replaceAll('\\', '\\\\');
+  const jsPath = script.replaceAll('\\', '\\\\');
   writeFileSync(path.join(home, 'fake-curl.c'), `
-    #include <stdlib.h>
     #include <process.h>
+    #include <stdio.h>
+    #include <stdlib.h>
     int main(int count, char **words) {
+      char *script = "${jsPath}";
+      char temp[1200];
+      sprintf(temp, "%s.%lu.in", script, (unsigned long)_getpid());
+      FILE *into = fopen(temp, "wb");
+      int byte;
+      while ((byte = fgetc(stdin)) != EOF) fputc(byte, into);
+      fclose(into);
+      char env[1300];
+      sprintf(env, "FAKE_CURL_STDIN=%s", temp);
+      _putenv(env);
       char **through = malloc((count + 2) * sizeof(char *));
-      through[0] = "node"; through[1] = "${fakeCurl.replaceAll('\\', '/')}.js";
+      through[0] = "node"; through[1] = script;
       for (int i = 1; i < count; i++) through[i + 1] = words[i];
       through[count + 1] = NULL;
-      _execvp("node", (const char *const *)through);
-      return 1;
+      int status = _spawnvp(_P_WAIT, "node", (const char *const *)through);
+      remove(temp);
+      return status;
     }`);
   execFileSync('clang', [path.join(home, 'fake-curl.c'), '-o', fakeCurl], { stdio: 'inherit' });
 }
 writeFileSync(`${fakeCurl}${windows ? '.js' : ''}`, `#!/usr/bin/env node
 const fs = require('fs');
-const config = fs.readFileSync(0, 'utf8');
+const config = process.env.FAKE_CURL_STDIN ? fs.readFileSync(process.env.FAKE_CURL_STDIN, 'utf8') : fs.readFileSync(0, 'utf8');
 if (!config.includes('\\nurl = "https://api.sheepit-renderfarm.com/')) {
   const { status, stdout, stderr } = require('child_process').spawnSync('curl', process.argv.slice(2), { input: config });
   process.stdout.write(stdout);
