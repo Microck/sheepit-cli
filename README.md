@@ -106,7 +106,7 @@ node scripts/test-program.mjs ./sheepit                  # tries the program wit
 ./sheepit _reference > docs-site/lib/reference.json      # after changing a command or flag
 ```
 
-blood is new and changes a lot, so the version is pinned in `.github/actions/blood`. there is no download of its compiler for windows yet, so ci has it write the windows program as llvm code on linux and compiles that on windows. https goes through `curl`, because blood's own tls has not been audited.
+blood is new and changes a lot, so the version is pinned in `.github/actions/blood`. there is no download of its compiler for windows yet, so ci has it write the windows program as llvm code on linux and compiles that on windows. https goes through [curl-impersonate](https://github.com/lexiforest/curl-impersonate), which the cli downloads once into `~/.sheepit/curl` and checksums against pinned values, because blood's own tls has not been audited and the farm's protection only takes a browser for a browser.
 
 ## disclaimer
 

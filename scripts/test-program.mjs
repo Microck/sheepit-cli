@@ -3,8 +3,9 @@
 // worker, and closing and reopening an app. `blood test` covers the rest, but not on Windows.
 //
 // A stand-in takes the place of Java and answers like the farm's client, so nothing is rendered
-// and no account is needed. The client itself is still downloaded. Another stand-in takes the
-// place of curl and answers like the website.
+// and no account is needed. Another takes the place of curl-impersonate, which sheepit keeps at
+// its own path in ~/.sheepit/curl and runs for every website request; it answers like the
+// website, and passes everything else to the system's curl.
 //
 // Usage: node scripts/test-program.mjs PROGRAM
 import assert from 'node:assert/strict';
@@ -36,30 +37,38 @@ async function until(what, holds) {
   throw new Error(`never happened: ${what}\n${existsSync(own('earn.json')) ? readFileSync(own('earn.json'), 'utf8') : ''}`);
 }
 
-// Three submits at the same time must each send their own file, whole.
-async function submitSeveralAtOnce() {
-  const bin = path.join(home, 'bin');
-  const received = path.join(home, 'received');
-  mkdirSync(bin);
-  mkdirSync(received);
-  // Every upload has 10 parts of 1,000 bytes. A part is read late, so that the submits overlap.
-  writeFileSync(path.join(bin, 'curl'), `#!/usr/bin/env node
+// The stand-in for curl-impersonate, which sheepit keeps at this fixed path and runs for every
+// website request. It answers like the website, so nothing reaches the real one; requests for
+// anyone else, such as the Galleton download, go to the system's curl.
+const fakeCurl = own('curl', windows ? 'curl-impersonate.exe' : 'curl-impersonate');
+mkdirSync(path.dirname(fakeCurl), { recursive: true });
+writeFileSync(fakeCurl, `#!/usr/bin/env node
 const fs = require('fs');
 const config = fs.readFileSync(0, 'utf8');
 if (!config.includes('\\nurl = "https://api.sheepit-renderfarm.com/')) {
-  const { status, stdout, stderr } = require('child_process').spawnSync('curl', process.argv.slice(2), { input: config, env: { ...process.env, PATH: process.env.REAL_PATH } });
+  const { status, stdout, stderr } = require('child_process').spawnSync('curl', process.argv.slice(2), { input: config });
   process.stdout.write(stdout);
   process.stderr.write(stderr);
   process.exitCode = status;
 } else for (const request of config.split(/^next$/m)) {
   const value = (name) => JSON.parse(request.match(new RegExp('^' + name + ' = (".*")$', 'm'))?.[1] ?? '""');
-  const [, route] = value('url').split('/api/v9');
+  const url = value('url');
+  if (!url.includes('/api/v9')) {
+    // The farm's client jar: a HEAD that offers it, then the file itself.
+    if (request.includes('\\nhead\\n')) {
+      process.stdout.write('HTTP/1.1 200 x\\r\\nContent-Disposition: attachment; filename="sheepit-client-7.26305.0.jar"\\r\\n\\r\\n');
+    } else {
+      fs.writeFileSync(request.match(/^output = "(.*)"$/m)[1], 'not a jar, but the stand-in for Java is');
+    }
+    continue;
+  }
+  const [, route] = url.split('/api/v9');
   const [, uploads, token, , number] = route.split('/');
   const method = value('request');
   if (method === 'PUT') {
     setTimeout(() => {
       try {
-        fs.writeFileSync(${JSON.stringify(received)} + '/' + token + '.' + number, fs.readFileSync(value('data-binary').slice(1)));
+        fs.writeFileSync(${JSON.stringify(home)} + '/received/' + token + '.' + number, fs.readFileSync(value('data-binary').slice(1)));
         console.log('\\nstatus 200');
       } catch (error) { console.error(error.message); process.exitCode = 26; }
     }, 300);
@@ -77,6 +86,11 @@ if (!config.includes('\\nurl = "https://api.sheepit-renderfarm.com/')) {
 }
 `, { mode: 0o755 });
 
+// Three submits at the same time must each send their own file, whole.
+async function submitSeveralAtOnce() {
+  const received = path.join(home, 'received');
+  mkdirSync(received);
+
   // What a killed submit left two days ago goes away, what one is using now stays.
   const twoDaysAgo = Date.now() / 1000 - 2 * 86_400;
   mkdirSync(own('upload-old'));
@@ -89,7 +103,7 @@ if (!config.includes('\\nurl = "https://api.sheepit-renderfarm.com/')) {
     const file = path.join(home, `${film}.blend`);
     writeFileSync(file, film.repeat(10_000));
     return new Promise((resolve) => {
-      execFile(program, ['submit', file], { env: { ...env, PATH: `${bin}:${env.PATH}`, REAL_PATH: env.PATH, ...(film === 'c' && { LIST_FAILS: '1' }) }, timeout: 60_000 }, (error, stdout, stderr) => resolve({ error, stdout, stderr }));
+      execFile(program, ['submit', file], { env: { ...env, ...(film === 'c' && { LIST_FAILS: '1' }) }, timeout: 60_000 }, (error, stdout, stderr) => resolve({ error, stdout, stderr }));
     });
   }));
   for (const [i, film] of films.entries()) {
@@ -124,7 +138,7 @@ if (windows) {
 assert.match(sheepit('status').said, /not logged in/);
 const askGalleton = (words, input = '') => execFileSync(galleton, words, { env, input, encoding: 'utf8' });
 assert.match(askGalleton(['providers']), /"sheepit"/);
-assert.deepEqual(readdirSync(own()), [], 'the download was left behind');
+assert.deepEqual(readdirSync(own()).filter((name) => name !== 'curl'), [], 'the download was left behind');
 // Paused, so that this made-up login is not sent to the website.
 askGalleton(['pause', '--seconds', '3600', 'sheepit']);
 askGalleton(['connect', 'sheepit'], JSON.stringify({ provider: 'sheepit', cookie_origin: 'https://api.sheepit-renderfarm.com', set_cookies: ['REMEMBERME=made-up; Path=/; Max-Age=604800; Secure; HttpOnly'] }));

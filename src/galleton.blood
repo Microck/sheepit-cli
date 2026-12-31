@@ -69,7 +69,7 @@ fn galleton_up() -> std.sys.Output needs { Host } fails { Failure, std.sys.IoErr
     let suffix = if std.os.target() is .Windows { ".exe" } else { "" }
     make_own_folder()?
     let archive = own("galleton.download")?
-    fetch("https://github.com/Microck/galleton/releases/download/v${GALLETON_VERSION}/galleton-$name$suffix", archive)?
+    fetch("https://github.com/Microck/galleton/releases/download/v${GALLETON_VERSION}/galleton-$name$suffix", archive, false)?
     let bytes = std.sys.Fs.read(archive)?
     std.sys.Fs.remove(archive)?
     let hash = std.crypto.Sha256.new()

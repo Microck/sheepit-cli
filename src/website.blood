@@ -1,13 +1,26 @@
 /// The website: its API, the saved login, and every other download.
 ///
-/// All of it goes through the system's curl. Blood has a TLS of its own, but its authors say it
-/// is not audited and not for production, and the website password passes through here.
+/// All of it goes through curl-impersonate, a curl that speaks TLS like a browser: the handshake
+/// and the headers of every request are the ones Chrome would send, so the farm's protection
+/// cannot tell this CLI from a browser by the shape of its traffic. The command downloads it
+/// once, with the system's curl, because Blood has a TLS of its own, but its authors say it is
+/// not audited and not for production, and the website password passes through here.
 namespace sheepit
 
 pub const SITE: str = "https://api.sheepit-renderfarm.com"
 pub const API: str = "${SITE}/api/v9"
 pub const LOGIN_COOKIE: str = "REMEMBERME"
 pub const LOGGED_OUT: str = "not logged in to the website, run: sheepit login"
+
+// The release of curl-impersonate to use, and the browser it imitates. A newer release can change
+// what a profile sends, so this moves by hand, like GALLETON_VERSION.
+pub const CURL_IMPERSONATE_VERSION: str = "2.5.0"
+
+/// The newest Chrome. On a Mac the `_macos` profile is the same browser with the headers a Mac
+/// would send; the plain one claims Windows.
+pub fn impersonate_profile() -> str {
+    if std.os.target() is .MacOs { "chrome152_macos" } else { "chrome152" }
+}
 
 // ---- curl --------------------------------------------------------------------
 
@@ -17,10 +30,13 @@ pub fn option(name: str, value: str) -> str {
     "$name = \"$quoted\""
 }
 
-/// Runs curl with options for one or more requests. They go in on standard input, because `ps`
-/// shows a command line to every user of the machine, and some hold a password or a token.
-fn curl(options: Vec<str>, show_progress: bool = false) -> std.sys.Output needs { std.sys.Process } fails { Failure, std.sys.IoError } {
-    let command = std.sys.command("curl")
+/// Runs curl-impersonate with options for one or more requests. They go in on standard input,
+/// because `ps` shows a command line to every user of the machine, and some hold a password or a
+/// token. `program` is the full path, so a curl of the wrong kind in PATH cannot be picked up.
+fn curl(program: str, options: Vec<str>, show_progress: bool = false) -> std.sys.Output
+    needs { std.sys.Process } fails { Failure, std.sys.IoError }
+{
+    let command = std.sys.command(program)
     command.args = ["-q", "-K", "-"]  // -q: a personal .curlrc must not interfere
     let child = try {
         std.sys.spawn_io(command, std.sys.SpawnOptions {
@@ -28,7 +44,7 @@ fn curl(options: Vec<str>, show_progress: bool = false) -> std.sys.Output needs 
             own_group: false, reset_sigpipe: true,
         })?
     } catch {
-        std.sys.IoError { kind, .. } => fail Failure { text: "could not run curl, which every download needs: $kind" },
+        std.sys.IoError { kind, .. } => fail Failure { text: "could not run $program, which every download needs: $kind" },
     }
     let written = try { child.write_all("${joined(options, "\n")}\n")?; true } catch { std.sys.IoError { .. } => false }
     child.close_stdin()
@@ -47,6 +63,13 @@ fn curl_problem(output: std.sys.Output) -> Failure {
 }
 
 pub struct Reply { status: u64, headers: Vec<str>, body: str }
+
+/// The options that make a request to the farm look like a browser's: the TLS handshake and the
+/// headers of the profile, with this program's version to say next to the browser's User-Agent.
+/// Only the farm's traffic gets them; Galleton, on this same computer, gets none.
+fn impersonation() -> Vec<str> {
+    [option("impersonate", impersonate_profile()), option("header", "X-Sheepit-Cli: ${VERSION}")]
+}
 
 /// Splits what curl prints with `include`: a status line, headers, an empty line and the body.
 pub fn parse_reply(text: str) -> Option<Reply> {
@@ -75,11 +98,13 @@ pub fn Reply.header(reply: Reply, name: str) -> Vec<str> {
 }
 
 /// Sends one request. `options` holds what this one needs beyond the usual.
-fn request(method: str, url: str, options: Vec<str>, seconds: u64) -> Reply needs { std.sys.Process } fails { Failure, std.sys.IoError } {
+fn request(method: str, url: str, options: Vec<str>, seconds: u64) -> Reply
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Failure, std.sys.IoError }
+{
     let all: Vec<str> = ["include", "silent", "show-error", "suppress-connect-headers", "max-time = $seconds", option("url", url),
-        if method == "HEAD" { "head" } else { option("request", method) }, option("user-agent", "sheepit-cli/${VERSION}")]
+        if method == "HEAD" { "head" } else { option("request", method) }]
     all.append_cloned(options)
-    let output = curl(all)?
+    let output = curl(curl_program()?, all)?
     if output.status != .Code(0) { fail curl_problem(output) }
     parse_reply(output.stdout) ?? fail Failure { text: "the answer was not HTTP" }
 }
@@ -91,12 +116,70 @@ fn add_json(mut options: Vec<str>, body: str) {
     options.push(option("data-raw", body))
 }
 
-/// Saves a download, with curl's own progress bar if someone is watching.
-fn fetch(url: str, target: str) needs { std.sys.Process, std.sys.Stdio } fails { Failure, std.sys.IoError } {
+/// Saves a download, with curl's own progress bar if someone is watching. `from_the_farm` says
+/// that the address belongs to the farm, which wants the browser look; the one other download,
+/// Galleton from GitHub, gets none.
+fn fetch(url: str, target: str, from_the_farm: bool = true) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Failure, std.sys.IoError } {
     let watching = std.sys.Stdio.is_tty(2)
-    let output = curl(["fail", "location", if watching { "progress-bar" } else { "silent\nshow-error" }, option("url", url),
-        option("output", target), option("user-agent", "sheepit-cli/${VERSION}")], watching)?
+    let options: Vec<str> = ["fail", "location", if watching { "progress-bar" } else { "silent\nshow-error" }]
+    if from_the_farm { options.append_cloned(impersonation()) }
+    options.push(option("url", url))
+    options.push(option("output", target))
+    let output = curl(curl_program()?, options, watching)?
     if output.status != .Code(0) { fail curl_problem(output) }
+}
+
+// ---- curl-impersonate --------------------------------------------------------
+
+/// Where curl-impersonate lives, next to Java and the rest of what this program keeps.
+fn curl_program() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Failure, std.sys.IoError } {
+    let program = path_in(own("curl")?, if std.os.target() is .Windows { "curl-impersonate.exe" } else { "curl-impersonate" })
+    if std.sys.Fs.exists(program)? { return program }
+    let folder = own("curl")?
+    if !std.sys.Fs.exists(folder)? { std.sys.Fs.create_dir_mode(folder, 0o700)? }
+
+    // The checksums of the v2.5.0 release, so that a download nobody vouched for is refused.
+    // There are none published with the release, so they are pinned here.
+    let system = match std.os.target() { .MacOs => "macos", .Windows => "windows", _ => "linux" }
+    let (archive_name, checksum) = match "$system-${if std.os.host_cpu() is .Aarch64 { "arm64" } else { "x64" }}" {
+        "linux-x64" => ("x86_64-linux-musl", "9f748c7faa175d816832de63b3a4628156ee7e9c493b0c44885e84e9119b82de"),
+        "linux-arm64" => ("aarch64-linux-musl", "2e1be4b03c337506cc433f80423642bf9f3394eb60cdede8decafada47829f92"),
+        "macos-arm64" => ("arm64-macos", "c7b2eea7c8e3063395f6f662e0b9904bd1888c1774ae17b5b62d2944dcb4b1fd"),
+        "macos-x64" => ("x86_64-macos", "51f9ca0421d1a96cf12ca8ed7a1896a33723765e4281300d5da618ff7d50702e"),
+        "windows-x64" => ("x86_64-win32", "795f10b4aa1aac893966124aaeae769e5746bf838a0aeb9604646a998d53ccfa"),
+        _ => fail Failure { text: "there is no curl-impersonate for this computer" },
+    }
+    let link = "https://github.com/lexiforest/curl-impersonate/releases/download/v${CURL_IMPERSONATE_VERSION}/curl-impersonate-v${CURL_IMPERSONATE_VERSION}.$archive_name.tar.gz"
+
+    // The system's curl downloads it: this program cannot use curl-impersonate before it exists.
+    // One member of the archive is kept, so the wrapper scripts and the licenses next to the
+    // binary are not.
+    let member = if std.os.target() is .Windows { "./curl-impersonate.exe" } else { "curl-impersonate" }
+    let archive = own("curl.archive")?
+    try {
+        let system = std.sys.command("curl")
+        system.args = ["-q", "-K", "-"]
+        let child = std.sys.spawn_io(system, std.sys.SpawnOptions {
+            stdin: .Pipe, stdout: .Capture, stderr: .Capture, own_group: false, reset_sigpipe: true,
+        })?
+        let written = try { child.write_all("${joined(["silent", "show-error", "fail", "location", "retry = 2", "max-time = 600", option("url", link), option("output", archive)], "\n")}\n")?; true } catch { std.sys.IoError { .. } => false }
+        child.close_stdin()
+        let output = std.sys.IoChild.close(move child)?
+        if !written || output.status != .Code(0) { fail curl_problem(output) }
+    } catch {
+        std.sys.IoError { kind, .. } => fail Failure { text: "could not run curl, which the first download needs: $kind" },
+        Failure { text } => fail Failure { text: "getting curl-impersonate failed: $text" },
+    }
+    defer std.sys.Fs.remove(archive) ?? ()
+
+    let bytes = std.sys.Fs.read(archive)?
+    let hash = std.crypto.Sha256.new()
+    hash.update(bytes.view_of())
+    if std.enc.hex_str(hash.finish()) != checksum { fail Failure { text: "the curl-impersonate download does not match its checksum" } }
+    let unpacked = capture(tar_program(), ["-xzf", archive.clone(), "-C", folder, member], 600)?
+    if unpacked.status != .Code(0) { fail Failure { text: "could not unpack curl-impersonate: ${unpacked.stderr.trim()}" } }
+    if !std.sys.Fs.exists(program)? { fail Failure { text: "curl-impersonate did not appear where it was unpacked" } }
+    program
 }
 
 // ---- the saved login ---------------------------------------------------------
@@ -163,9 +246,10 @@ fn Website.options(site: Website) -> Vec<str> {
 
 /// Sends JSON ("" for none) and keeps the cookies of the answer.
 fn Website.send(mut site: Website, method: str, path: str, body: str, seconds: u64) -> Reply
-    needs { std.sys.Process } fails { Failure, std.sys.IoError }
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Failure, std.sys.IoError }
 {
     let options = site.options()
+    options.append_cloned(impersonation())
     add_json(mut options, body)
     let reply = request(method, "${API}$path", options, seconds)?
     for line in reply.header("Set-Cookie") {
@@ -178,7 +262,7 @@ fn Website.send(mut site: Website, method: str, path: str, body: str, seconds: u
 
 /// The same, for callers that only want the JSON of the answer.
 fn Website.call(mut site: Website, method: str, path: str, body: str = "", seconds: u64 = 60) -> str
-    needs { std.sys.Process } fails { Failure, std.sys.IoError }
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Failure, std.sys.IoError }
 {
     site.send(method, path, body, seconds)?.body
 }
@@ -191,7 +275,7 @@ pub fn api_problem(reply: Reply) -> Failure {
 }
 
 /// Starts the session and returns the user it belongs to, if any.
-fn Website.start(mut site: Website) -> Option<SessionUser> needs { std.sys.Process } fails { Failure, std.sys.IoError } {
+fn Website.start(mut site: Website) -> Option<SessionUser> needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Failure, std.sys.IoError } {
     let answer = decoded<SessionAnswer>(site.call("GET", "/session")?, "the website")?
     site.csrf = answer.csrf_token.clone()
     answer.user.clone()

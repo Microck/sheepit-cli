@@ -86,6 +86,7 @@ fn send_parts(site: Website, path: str, started: Started, first: u64, last: u64)
     let source = std.sys.Fs.open(path, .Read)?
     defer std.sys.Fs.close_quiet(move source)
     let options: Vec<str> = ["parallel", "parallel-max = 4"]
+    options.append_cloned(impersonation())
     for number in first..last {
         let part = std.bytes.Bytes.new()
         while part.len() < started.part_size {
@@ -98,11 +99,11 @@ fn send_parts(site: Website, path: str, started: Started, first: u64, last: u64)
         // Sending a part twice is harmless.
         options.append_cloned(["silent", "show-error", "retry = 2", "max-time = 600", "write-out = \"\\nstatus %{http_code}\\n\"",
             option("request", "PUT"), option("url", "${API}/project-uploads/${started.token}/parts/$number"),
-            option("user-agent", "sheepit-cli/${VERSION}"), option("header", "Content-Type: application/octet-stream"),
+            option("header", "Content-Type: application/octet-stream"),
             option("header", "Expect:"), option("data-binary", "@$part_file")])
         options.append_cloned(site.options())
     }
-    let output = curl(options)?
+    let output = curl(curl_program()?, options)?
     let accepted: u64 = 0
     for line in output.stdout.split("\n") {
         if line.starts_with("status 2") { accepted = accepted + 1 }

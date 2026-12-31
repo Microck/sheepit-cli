@@ -95,7 +95,9 @@ pub fn is_client_name(name: str) -> bool {
 /// The current official client. The farm refuses old ones, so this looks for a new one each time.
 fn ensure_client() -> str needs { Host } fails { Failure, std.sys.IoError } {
     let name = ""
-    for header in request("HEAD", CLIENT_JAR, ["location"], 60)?.header("Content-Disposition") {
+    let jar_options: Vec<str> = ["location"]
+    jar_options.append_cloned(impersonation())
+    for header in request("HEAD", CLIENT_JAR, jar_options, 60)?.header("Content-Disposition") {
         let found = header.split_once("filename=") ?? continue
         name = found.after.split(";")[0].trim().trim_matches("\"")
     }

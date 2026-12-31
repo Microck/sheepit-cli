@@ -7,7 +7,11 @@ description: What each error means and how to fix it.
 
 ### "could not run curl"
 
-Every request goes through `curl`. Install it with your package manager.
+The first download of curl-impersonate goes through `curl`. Install it with your package manager.
+
+### "the curl-impersonate download does not match its checksum"
+
+The download was damaged or tampered with. Delete the `curl` folder inside `~/.sheepit` and try again; if it keeps failing, curl-impersonate may have released a version this cli does not know yet.
 
 ## Website login
 
